@@ -22,6 +22,16 @@ set -euo pipefail
 # dispatch works from any working directory.
 CLI_DIR="${OFF_BOARD_CLI_DIR:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/src/off-board-cli}"
 
+# This install's own harness home (data/harness.local.json's harness-home):
+# pid files, logs, tokens and credentials declarations kept apart from any
+# other harness install on this Mac, so one of each can run at once while a
+# second of the same install finds the first's pid files and stops.
+if [[ -z "${HARNESS_HOME:-}" ]]; then
+  harness_local="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/data/harness.local.json"
+  harness_home="$(jq -r '."harness-home" // empty' "$harness_local" 2>/dev/null || true)"
+  if [[ -n "$harness_home" ]]; then export HARNESS_HOME="${harness_home/#\~/$HOME}"; fi
+fi
+
 # valid_segment <s> — a family/command name is a single path segment: letters,
 # digits, underscore, hyphen. Rejects empty strings, slashes and dots, so a
 # token can never traverse out of CLI_DIR (`..`, `a/b`, trailing/leading colon).

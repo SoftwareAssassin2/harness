@@ -71,7 +71,7 @@ declare -A NEEDS=([claude]="keychain-service" [anthropic]="keychain-service" [gi
 declare -A TOKENS=() SERVICES=()
 
 declared_credentials() {
-  local command="$1" project="$2" file="${VM_CREDENTIALS_FILE:-$HOME/.harness/vm-credentials.json}" decl kind field missing
+  local command="$1" project="$2" file="${VM_CREDENTIALS_FILE:-${HARNESS_HOME:-$HOME/.harness}/vm-credentials.json}" decl kind field missing
   [[ -f "$file" ]] || { echo "$command: no $file declaring which credentials each project's VMs get" >&2; return 1; }
   decl="$(jq -ce --arg p "$project" '.[$p] // empty | objects' "$file" 2>/dev/null)" \
     || { echo "$command: $file declares no VM credentials for project '$project'" >&2; return 1; }

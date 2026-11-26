@@ -56,7 +56,7 @@ NETWORK='no such host|dial tcp|connection refused|connection reset|network is un
 LOST='(^|[^0-9])401([^0-9]|$)|unauthori[sz]ed|invalid[_ ]token|token (has )?(expired|been revoked|was revoked)|not (been )?authenticated|have been authenticated|not logged in|no token'
 
 # The keychain items its VM credentials declare.
-declared="$HOME/.harness/vm-credentials.json"
+declared="${HARNESS_HOME:-$HOME/.harness}/vm-credentials.json"
 if [[ -f "$declared" ]] && ! jq empty "$declared" 2>/dev/null; then
   problem "~/.harness/vm-credentials.json" "is not valid JSON" "correct the file (its shape is in src/agent-cli/vm-credentials.bash)"
 elif [[ -f "$declared" ]] && jq -e --arg p "$project" 'has($p)' "$declared" >/dev/null 2>&1; then

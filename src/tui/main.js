@@ -193,7 +193,7 @@ process.on('exit', () => stdout.write('\x1b[?7h\x1b[?25h\x1b[?1049l'));
 // with its project; each control's also goes to its own log file. One
 // control exiting leaves the others running, shown down (controlExited).
 const CONTROL_LINES = 1000 * Math.max(1, state.projects.length);
-const LOGS = join(homedir(), '.harness', 'logs');
+const LOGS = join(harnessHome(), 'logs');
 const controlLogFiles = Object.fromEntries(state.projects.map(p => [p.id, join(LOGS, `control-${p.id}.log`)]));
 state = { ...state, controlLogFiles };
 const controlIds = state.projects.map(p => p.id);

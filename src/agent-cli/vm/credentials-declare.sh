@@ -39,7 +39,7 @@ project="$1" key="$(tr '[:lower:]' '[:upper:]' <<< "$2")" variation="$3" scope="
 [[ "$scope" =~ ^@[a-z0-9._-]+$ ]] || { echo "$command: '$scope' is not an npm scope (@name, lower case)" >&2; exit 1; }
 [[ "$id" =~ ^[0-9]+$ ]] || { echo "$command: '$id' is not a GitLab project id (a number)" >&2; exit 1; }
 variation_exists "$command" "$project" "$key" "$variation"
-file="$HOME/.harness/vm-credentials.json"
+file="${HARNESS_HOME:-$HOME/.harness}/vm-credentials.json"
 refuse() { blocked_log "$project" "$key" "$variation" "$title" "vm:credentials-declare refused: $1"; echo "$command: $1" >&2; exit 3; }
 [[ -f "$file" ]] || refuse "no $file: which credentials $project's VMs get is the operator's to declare"
 jq -e --arg p "$project" '.[$p].gitlab["keychain-service"] | strings | length > 0' "$file" >/dev/null 2>&1 \

@@ -109,7 +109,7 @@ set -euo pipefail
 root="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd -P)"
 source "$root/src/agent-cli/engine.bash"
 projects_dir="${PROJECTS_DIR:-$root/data/projects}"
-credentials_file="$HOME/.harness/vm-credentials.json"
+credentials_file="${HARNESS_HOME:-$HOME/.harness}/vm-credentials.json"
 
 fail() { echo "export-project: $*; nothing written" >&2; exit 1; }
 
