@@ -225,7 +225,7 @@
                 "prompt": "enrich-ac",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -354,7 +354,7 @@
                 "prompt": "root-cause-analysis",
                 "agent-count": 1,
                 "run-in-dev-container": true,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -408,7 +408,7 @@
                 "prompt": "review-root-cause-analysis",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-sonnet-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -458,7 +458,7 @@
                 "prompt": "write-execution-plan",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -512,7 +512,7 @@
                 "prompt": "write-test-plan",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -566,7 +566,7 @@
                 "prompt": "enrich-automated-test-data",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -596,7 +596,7 @@
                 "prompt": "review-plan",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-sonnet-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -645,7 +645,7 @@
                 "prompt": "generate-automated-tests",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -692,7 +692,7 @@
                 "prompt": "generate-solution",
                 "agent-count": 1,
                 "run-in-dev-container": true,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -753,7 +753,7 @@
                 "prompt": "code-review",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-sonnet-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -802,7 +802,7 @@
                 "prompt": "security-review",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-sonnet-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -920,7 +920,7 @@
                 "prompt": "update-documentation",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -945,7 +945,7 @@
                 "prompt": "update-merge-request-details",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -970,7 +970,7 @@
                 "prompt": "add-screenshots-to-merge-request",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -995,7 +995,7 @@
                 "prompt": "risk-assessment",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -1072,7 +1072,7 @@
                 "prompt": "check-if-ticket-will-spend-tokens",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {

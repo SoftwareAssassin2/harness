@@ -101,7 +101,7 @@
                 "prompt": "troubleshoot-block-grouped",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -138,7 +138,7 @@
                 "prompt": "troubleshoot-block-on-host-grouped",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -175,7 +175,7 @@
                 "prompt": "classify-issue-grouped",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -552,7 +552,7 @@
                 "prompt": "repair-project-grouped",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -590,7 +590,7 @@
                 "agent-count": 1,
                 "run-in-dev-container": false,
                 "works-on-code": true,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -771,7 +771,7 @@
                 "prompt": "repair-environment-grouped",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -824,7 +824,7 @@
                 "agent-count": 1,
                 "run-in-dev-container": false,
                 "works-on-code": true,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -1110,7 +1110,7 @@
                 "prompt": "repair-vm-on-host-grouped",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -1218,7 +1218,7 @@
                 "prompt": "repair-image-on-host-grouped",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {

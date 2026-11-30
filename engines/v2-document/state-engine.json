@@ -12,7 +12,7 @@
                 "prompt": "update-documentation-grouped",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -36,7 +36,7 @@
                 "prompt": "update-merge-request-details-grouped",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -107,7 +107,7 @@
                 "prompt": "add-screenshots-to-merge-request-grouped",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {

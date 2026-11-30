@@ -1263,14 +1263,11 @@ prompt's prompt.json `supported-models` leaves out (when it lists any). The
 dashboard's agents keep showing each agent's actual model, its record's —
 the step's configured one when it names one.
 
-The rule every prompt step in `engines/` follows: `"model":
-"claude-opus-5-5"` (Opus 5.5), except the review steps — those whose prompt
-is `code-review`, `code-review-grouped`, `security-review`,
-`security-review-grouped`, `review-plan`, `review-plan-grouped`,
-`review-root-cause-analysis`, `review-root-cause-analysis-grouped` or
-`review-work` — which name `"model": "claude-sonnet-5"` (Sonnet 5); and
+The rule every prompt step in `engines/` follows on the production install:
+`"model": "claude-sonnet-5-5"` (Sonnet 5.5), review steps included; and
 `grouped-plan`'s Write Execution Plan on a Stronger Model keeps
-`"model": "stronger"`. A project's own engines under
+`"model": "stronger"`, which harness.json's `stronger-model` sets to
+Sonnet 5.5 too. A project's own engines under
 `data/projects/<project>/engines/` are the operator's: they follow the rule
 by hand, or rotate while they name none.
 

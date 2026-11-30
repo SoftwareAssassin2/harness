@@ -634,7 +634,7 @@ test('ASS-361 AC3: Await Sequential Merge\'s exit 4 goes to Build\'s own Address
   // ASS-365: exit 5, after them, to Merge the Awaited — given only where merges-awaited is set (below).
   assert.deepEqual(step['exit-events'].map(e => [e.condition, e['move-to-state']]), [[{ 'exit-code': 0 }, 'refresh-before-testing'], [{ 'exit-code': 3 }, 'generate-solution'], [{ 'exit-code': 4 }, 'address-merge-request-feedback'], [{ 'exit-code': 5 }, 'merge-awaited'], [{ 'exit-code': 6 }, 'blocked-for-human']]);   // ASS-523: 6, operator-needed
   assert.deepEqual([address.name, address.action, address['run-location'], address['max-visits'], address['on-max-visits']],
-    ['Address Merge Request Feedback', { type: 'prompt', prompt: 'check-on-merge-request-build-grouped', 'agent-count': 1, 'run-in-dev-container': true, model: 'claude-opus-5-5' }, 'vm', 3, 'blocked']);
+    ['Address Merge Request Feedback', { type: 'prompt', prompt: 'check-on-merge-request-build-grouped', 'agent-count': 1, 'run-in-dev-container': true, model: 'claude-sonnet-5-5' }, 'vm', 3, 'blocked']);
   // ASS-505: by Check the Feedback Round, which goes back to the gate.
   assert.deepEqual(address['exit-events'], [{ condition: { 'turn-complete': true }, 'move-to-state': 'check-feedback-round' }]);
   // Only the gate sends a run there.

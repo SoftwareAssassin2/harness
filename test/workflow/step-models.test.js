@@ -2,8 +2,8 @@
 // action.model names one of harness.json's claude models (or "stronger",
 // ASS-399); validate.js rejects anything else, and a model the step's prompt's
 // supported-models leaves out. Every prompt step in engines/ names one:
-// claude-opus-5-5, but the review steps' claude-sonnet-5 and grouped-plan's
-// stronger re-plan's "stronger".
+// claude-sonnet-5-5, but grouped-plan's stronger re-plan's "stronger" (the
+// production install runs every step on Sonnet 5.5).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
@@ -12,8 +12,6 @@ import { join } from 'node:path';
 import { validateStateEngine } from '../../src/workflow/validate.js';
 import { ROOT } from '../support/engine-walk.js';
 
-const REVIEW_PROMPTS = new Set(['code-review', 'code-review-grouped', 'security-review', 'security-review-grouped', 'review-plan', 'review-plan-grouped',
-  'review-root-cause-analysis', 'review-root-cause-analysis-grouped', 'review-work']);
 const engineWith = action => ({ steps: [
   { id: 'a', sequence: 1, action, 'exit-events': [{ condition: { 'turn-complete': true }, 'move-to-state': 'done' }] },
   { id: 'done', sequence: 2, 'is-done': true, action: { type: 'none' } },
@@ -61,16 +59,11 @@ test('ASS-452 AC1: a named model the prompt\'s prompt.json supported-models leav
   }
 });
 
-test('ASS-452 AC3: every prompt step in engines/ names its model — claude-sonnet-5 for a review step, "stronger" for grouped-plan\'s stronger re-plan alone, claude-opus-5-5 for every other', () => {
+test('ASS-452 AC3: every prompt step in engines/ names its model — "stronger" for grouped-plan\'s stronger re-plan alone, claude-sonnet-5-5 for every other', () => {
   const steps = engines.flatMap(({ name, engine }) => promptSteps(engine).map(s => ({ at: `${name}/${s.id}`, prompt: s.action.prompt, model: s.action.model })));
   assert.ok(steps.length >= 100, String(steps.length));
-  for (const { at, prompt: p, model } of steps) {
-    const want = at === 'grouped-plan/write-execution-plan-stronger' ? 'stronger' : REVIEW_PROMPTS.has(p) ? 'claude-sonnet-5' : 'claude-opus-5-5';
-    assert.equal(model, want, `${at} (${p})`);
-  }
-  const reviews = steps.filter(s => REVIEW_PROMPTS.has(s.prompt));
-  assert.ok(reviews.length > 0);
-  for (const s of reviews) assert.equal(s.model, 'claude-sonnet-5', s.at);
+  for (const { at, prompt: p, model } of steps)
+    assert.equal(model, at === 'grouped-plan/write-execution-plan-stronger' ? 'stronger' : 'claude-sonnet-5-5', `${at} (${p})`);
   assert.deepEqual(steps.filter(s => s.model === 'stronger').map(s => s.at), ['grouped-plan/write-execution-plan-stronger']);
 });
 
