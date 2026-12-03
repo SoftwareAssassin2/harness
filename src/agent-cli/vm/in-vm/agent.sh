@@ -7,7 +7,9 @@
 # forwarder that cannot be reached, 125. stdin is read and sent, base64, only
 # for the commands that take it, listed below (ASS-181, ASS-182: /mnt/ticket is
 # read-only, so every write's content comes this way; ASS-238: a merge
-# request's description and screenshots; ASS-239: a review thread's reply), at most 1 MB — over it, this
+# request's description and screenshots; ASS-239: a review thread's reply;
+# ticket:add-merge-request's payload — every command whose forwarder-allowlist.json
+# rule names a "stdin" argument must be listed), at most 1 MB — over it, this
 # fails (1) before sending anything; any other command's stdin is never read,
 # so an open, idle one cannot hold it up. The forwarder's URL and the token are on
 # tmpfs, written at every start: /run/harness/agent-url and agent-token
@@ -20,7 +22,7 @@ url="${AGENT_FORWARDER_URL:-$(cat /run/harness/agent-url 2>/dev/null)}"
 token_file="${AGENT_TOKEN_FILE:-/run/harness/agent-token}"
 token="$( [ -r "$token_file" ] && tr -d '[:space:]' < "$token_file" || true)"
 STDIN_CAP=1048576
-takes_stdin() { case "$1" in work:write|work:append|work:add-screenshot|automated-tests:record|ticket:set-demo-plan|ticket:post-comment|ticket:set-acceptance-criteria|ticket:set-merge-request-plan|merge-request:update|merge-request:upload-image|merge-request:reply) return 0 ;; *) return 1 ;; esac; }
+takes_stdin() { case "$1" in work:write|work:append|work:add-screenshot|automated-tests:record|ticket:set-demo-plan|ticket:post-comment|ticket:set-acceptance-criteria|ticket:set-merge-request-plan|ticket:add-merge-request|merge-request:update|merge-request:upload-image|merge-request:reply) return 0 ;; *) return 1 ;; esac; }
 if takes_stdin "${1:-}"; then
   # One more byte than the cap is read, to tell over it; base64 is 4 characters to 3 bytes, less its padding.
   stdin="$(head -c $((STDIN_CAP + 1)) | base64 | tr -d '\n')"

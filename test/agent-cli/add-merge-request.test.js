@@ -99,6 +99,15 @@ test('ASS-424 AC1: a variation other than A names its branch with the variation;
   assert.doesNotMatch(f.plan(), /Needed by/);
 });
 
+test('a payload with needed-by [] is accepted: the merge request is planned, nothing made to depend on it', async () => {
+  const f = merged();
+  const added = await f.add({ ...FINDING, 'needed-by': [] });
+  assert.equal(added.code, 0, added.err);
+  assert.deepEqual(added.out, { planned: true, id: 5, repository: LIB, branch: 'change/ABC-5-5', base: 'main', 'needed-by': [] });
+  assert.deepEqual(f.mrs()[1]['depends-on'], [1]);
+  assert.doesNotMatch(f.plan(), /Needed by/);
+});
+
 test('ASS-424 AC3/AC6: with a merge request in that repository Open or still Not Created, it plans none — exit 3, naming the one the change goes on', async () => {
   for (const status of ['Open', 'Not Created']) {
     const f = ticket([row(1, LIB, 'Merged', { key: '!1' }), row(2, LIB, status, status === 'Open' ? { key: '!2', url: `${LIB}/-/merge_requests/2` } : {})]);
@@ -116,7 +125,10 @@ test('ASS-424: bad input, a repository not the project\'s, or a needed-by not pl
   const f = merged();
   const before = readFileSync(f.file, 'utf8');
   for (const [input, message] of [
-    ['not json', /stdin must hold/],
+    ['not json', /the payload on stdin is not JSON: nothing planned/],
+    ['', /no payload read from stdin: nothing planned/],
+    [' \n', /no payload read from stdin: nothing planned/],
+    [{ ...FINDING, 'needed-by': 2 }, /stdin must hold .*needed-by \(optional\) an array of whole-number ids/],
     [{ ...FINDING, why: ' ' }, /stdin must hold/],
     [{ ...FINDING, step: undefined }, /stdin must hold/],
     [{ ...FINDING, 'needed-by': ['2'] }, /stdin must hold/],
@@ -182,6 +194,10 @@ test('ASS-428 AC1: ticket:add-merge-request <project> <ticket> <variation> <file
   writeFileSync(staged, 'not json');
   const bad = await f.agent('ticket:add-merge-request', 'p', 'ABC-5', 'A', staged);
   assert.equal(bad.code, 1);
-  assert.ok(bad.err.includes(`${staged} must hold { repository`), bad.err);
+  assert.ok(bad.err.includes(`the payload on ${staged} is not JSON`), bad.err);
+  writeFileSync(staged, JSON.stringify({ ...FINDING, step: '' }));
+  const shape = await f.agent('ticket:add-merge-request', 'p', 'ABC-5', 'A', staged);
+  assert.equal(shape.code, 1);
+  assert.ok(shape.err.includes(`${staged} must hold { repository`), shape.err);
   assert.equal(readFileSync(f.file, 'utf8'), before);
 });

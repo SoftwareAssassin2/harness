@@ -53,12 +53,17 @@ if [[ "$4" != - ]]; then
   exec < "$from"
 fi
 [[ "$project" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "$command: invalid project '$project'" >&2; exit 1; }
+# An empty or unparsable payload is said to be one, never taken for one of the wrong shape (from a VM whose
+# agent.sh did not forward stdin, the payload arrived empty and was reported as "needed-by planned ids").
+payload="$(cat)"
+[[ -n "${payload//[[:space:]]/}" ]] || { echo "$command: no payload read from $from: nothing planned (give { repository, contents, step, why, needed-by } as JSON)" >&2; exit 1; }
+jq -e . >/dev/null 2>&1 <<< "$payload" || { echo "$command: the payload on $from is not JSON: nothing planned" >&2; exit 1; }
 input="$(jq -c 'def text: type == "string" and (gsub("\\s"; "") != "");
   def whole: type == "number" and . >= 1 and . == floor;
   if type == "object" and (.repository | text) and (.contents | text) and (.step | text) and (.why | text)
      and ((.["needed-by"] // []) | type == "array" and all(.[]; whole))
-  then { repository, contents, step, why, "needed-by": (.["needed-by"] // [] | unique) } else empty end' 2>/dev/null || true)"
-[[ -n "$input" ]] || { echo "$command: $from must hold { repository, contents, step, why, needed-by }, the first four non-empty text, needed-by planned ids" >&2; exit 1; }
+  then { repository, contents, step, why, "needed-by": (.["needed-by"] // [] | unique) } else empty end' 2>/dev/null <<< "$payload" || true)"
+[[ -n "$input" ]] || { echo "$command: $from must hold { repository, contents, step, why, needed-by }, the first four non-empty text, needed-by (optional) an array of whole-number ids" >&2; exit 1; }
 field() { jq -r --arg f "$1" '.[$f]' <<< "$input"; }
 BARE='def bare: (. // "") | sub("/$"; "") | sub("\\.git$"; "");'
 # The repository as project.json names it (a trailing / or .git aside); one not the project's is refused by the plan write.
