@@ -356,6 +356,34 @@ test('ASS-498 AC1: automated-tests:verify-exist-and-runnable fails on an unplann
   }
 });
 
+// A merge request already Merged: the forge deleted its branch, its tests on the default branch — listed on the checkout as it stands.
+function setPlan(f, edit) {
+  const file = join(f.dir, 'projects', 'p', 'sprints', 'sprint-10', 'sprint.json');
+  const sprint = JSON.parse(readFileSync(file, 'utf8'));
+  edit(sprint.features[0].variations[0]['merge-request']);
+  writeFileSync(file, JSON.stringify(sprint, null, 4));
+}
+
+test('automated-tests:verify-exist-and-runnable lists a Merged merge request\'s entry on the checkout as it stands, its branch gone; an open one\'s still on its branch', async () => {
+  const where = 'git rev-parse --abbrev-ref HEAD';
+  const f = await withMergeRequestBranches([{ list: where, run: 'true', 'merge-request': 1 }, { list: where, run: 'true', 'merge-request': 2 }]);
+  setPlan(f, plan => { plan[1].status = 'Merged'; plan[1]['build-status'] = 'Merged'; });
+  git(f.ws, 'branch', '-D', 'change/ABC-3-2');   // the forge deleted the merged branch
+  setPlan(f, plan => { plan[0].status = 'Open'; });
+  assert.deepEqual(JSON.parse((await f.agent('automated-tests:verify-exist-and-runnable', 'p', 'ABC-3', 'A')).stdout).listed, ['change/ABC-3-1', 'change/ABC-3']);
+  assert.equal(HEAD(f), 'change/ABC-3');
+});
+
+test('automated-tests:verify-exist-and-runnable still fails on a merge request not Merged whose branch is gone', async () => {
+  for (const status of ['Open', 'Closed', 'Not Created']) {
+    const f = await withMergeRequestBranches([{ list: 'echo b.test.js', run: 'true', 'merge-request': 2 }]);
+    setPlan(f, plan => { plan[1].status = status; });
+    git(f.ws, 'branch', '-D', 'change/ABC-3-2');
+    await fails(f.agent('automated-tests:verify-exist-and-runnable', 'p', 'ABC-3', 'A'), /could not check out merge request 2's branch: no repository has change\/ABC-3-2/);
+    assert.equal(HEAD(f), 'change/ABC-3');
+  }
+});
+
 // ASS-49: a manual-only test plan records [] — a deliberate "no automated tests", not a missing file.
 test('a recorded [] — a manual-only test plan — passes both automated-tests gates with no tests; a missing file still fails', async () => {
   const f = await withTests([]);

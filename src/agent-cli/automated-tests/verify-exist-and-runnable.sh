@@ -5,7 +5,8 @@ set -euo pipefail
 # Runs each test's list command (see automated-tests.bash) in the variation's
 # worktree: every one must exit 0 and print at least one test. Nothing is run,
 # so tests written before the solution may fail. An entry naming its merge
-# request (ASS-498) is listed on that merge request's branch (below). Prints
+# request (ASS-498) is listed on that merge request's branch (below), unless
+# it is Merged — then on the checkout as it stands. Prints
 # { tests, listed: [<line>…] }. Fails, naming the command, when one fails or finds nothing, or
 # when the tests are not recorded.
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../automated-tests.bash"
@@ -22,7 +23,9 @@ listed=()
 # CHECKOUT): `to <branch>` checks out the branch in the repository holding it
 # (locally or on origin), printing "<repository> <where it was>"; it refuses,
 # changing nothing, when none has it or that one has changes not committed.
-# `back <repository> <ref>` checks the ref out again.
+# `back <repository> <ref>` checks the ref out again. An entry whose merge
+# request is Merged is listed where it stands, unswitched: the forge deleted
+# the merged branch (every pass failing "no repository has …", a build loop).
 SWITCH='set -euo pipefail
 repos() { if git rev-parse --is-inside-work-tree > /dev/null 2>&1; then echo .; else for d in */; do [ -e "$d.git" ] && echo "${d%/}"; done; fi; return 0; }
 case "$1" in
@@ -54,8 +57,14 @@ while IFS= read -r entry; do
   if [[ -n "$mr" ]]; then
     branch="$(jq -r --argjson id "$mr" '.[] | select(.id == $id) | .branch // empty' <<< "$mrs")"
     [[ -n "$branch" ]] || { echo "automated-tests:verify-exist-and-runnable: $key $3 has no merge request $mr planned (ticket:merge-request-plan): $list" >&2; exit 1; }
-    moved="$(switch to "$branch" 2>&1)" || { echo "automated-tests:verify-exist-and-runnable: could not check out merge request $mr's branch: $moved" >&2; exit 1; }
-    read -r -a restore <<< "$moved"
+    # A merge request already Merged: the forge deleted its branch, its tests
+    # are on the default branch now — listed on the checkout as it stands (at
+    # this step, the default branch), not switched. Any other status with its
+    # branch gone still fails below.
+    if [[ "$(jq -r --argjson id "$mr" 'first(.[] | select(.id == $id)) | .status // empty' <<< "$mrs")" != Merged ]]; then
+      moved="$(switch to "$branch" 2>&1)" || { echo "automated-tests:verify-exist-and-runnable: could not check out merge request $mr's branch: $moved" >&2; exit 1; }
+      read -r -a restore <<< "$moved"
+    fi
   fi
   status=0
   out="$(in_project automated-tests:verify-exist-and-runnable "$1" "$where" "$list" "$vm" 2>&1)" || status=$?
