@@ -81,6 +81,9 @@ template() {
   cat "$prompts_dir/$folder/prompt.txt"
 }
 
+# Literally: bash 5.2+'s patsub_replacement would put the placeholder itself
+# in for each & of the value (a failure's "a && b", a command's "2>&1").
+shopt -u patsub_replacement 2> /dev/null || true
 fill() { local text="$1"; printf '%s' "${text//"{$2}"/$3}"; }
 
 # run_root <run-id> — the run its parents lead up to (itself when it has none), by id.

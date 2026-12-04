@@ -25,7 +25,7 @@ const AGENT = join(import.meta.dirname, '..', '..', 'agent.sh');
 const edit = (file, change) => { const json = JSON.parse(readFileSync(file, 'utf8')); change(json); writeFileSync(file, JSON.stringify(json)); };
 const sprint = f => join(f.dir, 'projects', 'p', 'sprints', 'sprint-10', 'sprint.json');
 const read = name => JSON.parse(readFileSync(join(engineDir(name), 'state-engine.json'), 'utf8'));
-const KEPT = ['generate-solution', 'address-merge-request-feedback', 'merge-awaited', 'await-dependencies', 'refresh-before-testing', 'done', 'blocked', 'blocked-for-human'];
+const KEPT = ['generate-solution', 'check-solution-change', 'address-merge-request-feedback', 'merge-awaited', 'await-dependencies', 'refresh-before-testing', 'done', 'blocked', 'blocked-for-human'];
 // A step as the fixture runs it: on the host, its agent the fixture's test prompt.
 const onHost = s => { const { 'run-location': _, vm: __, ...rest } = s; return rest.action.type === 'prompt' ? { ...rest, action: { ...rest.action, prompt: 'test', 'run-in-dev-container': false } } : rest; };
 
@@ -221,7 +221,7 @@ test('ASS-424 AC5/AC6: a merge request planned mid-build sends Build back to Gen
     assert.equal(f.variation()['harness-status'].state, 'done', said);
     const moves = f.lines.join('\n');
     let from = 0;
-    for (const move of ['await-dependencies → generate-solution', 'generate-solution → await-dependencies', 'await-dependencies → merge-awaited', 'merge-awaited → await-dependencies', 'await-dependencies → refresh-before-testing']) {
+    for (const move of ['await-dependencies → generate-solution', 'generate-solution → check-solution-change', 'check-solution-change → await-dependencies', 'await-dependencies → merge-awaited', 'merge-awaited → await-dependencies', 'await-dependencies → refresh-before-testing']) {
       const at = moves.indexOf(move, from);
       assert.ok(at >= 0, `${move}, in order\n${said}`);
       from = at;

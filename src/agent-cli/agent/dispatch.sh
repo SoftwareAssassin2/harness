@@ -7,7 +7,9 @@ set -euo pipefail
 # {agent-sh} (see prompt.bash fill_ticket) and {problem} filled from the record, and
 # any <placeholder>=<value> given after the name (control passes folder — the
 # agent's folder — and, working in the dev container, dev-container and
-# dev-container-folder, that folder as the container mounts it; for an agent
+# dev-container-folder, that folder as the container mounts it; sent-back,
+# for a run's Generate Solution sent back by a failing step, who sent it and
+# the failure — {sent-back}, filled empty when not given; for an agent
 # in its variation's VM, ASS-74, ticket-folder and agent-sh, which then stand
 # for the record's own everywhere, the templates' commands too; and
 # project-code-folder, the ticket's code — the wrappers' {code-scope}
@@ -48,6 +50,8 @@ done
 assignment="$(fill_ticket "$assignment" "$record")"
 assignment="$(fill "$assignment" problem "$(field problem)")"
 for pair in "$@"; do assignment="$(fill "$assignment" "${pair%%=*}" "${pair#*=}")"; done
+# Why Generate Solution was sent back (control's sent-back=, sent-back.js): none given, {sent-back} says nothing.
+assignment="$(fill "$assignment" sent-back "")"
 
 pen="$(field pen-holder)"
 if [[ -z "$pen" || "$pen" == "$name" ]]; then

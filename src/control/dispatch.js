@@ -21,6 +21,7 @@ import { accountOf, kindOfAccount } from '../agents/account.js';
 import { sessionDir } from '../agents/session.js';
 import { found, contextOf, ticketPath, isPaused, levelChanges, moveTicket, moveRun, mayMove, firstStepId, backgroundProject, weeklyLimit } from './moves.js';
 import { problemOf, ticketOf, blockHistory, questionsOf } from './facts.js';
+import { sentBackText } from './sent-back.js';
 import { failed, waiting, held, ticketKey, runKey } from './backoff.js';
 import { runsInVm, vmOf } from './vm.js';
 import { machineOf, machinePaths, onWorkstation, remoteName } from './machine.js';
@@ -359,7 +360,7 @@ async function memoryFor(ctx, project, vm, dir) {
   return undefined;
 }
 
-async function startFor(ctx, state, project, record, account, vm, repository, step, payment = null) {
+async function startFor(ctx, state, project, record, account, vm, repository, step, payment = null, extra = []) {
   const name = record['agent-name'];
   const { variation } = found(state, record);
   const container = record['working-in-dev-container'] === true ? project.json['dev-container'] : undefined;
@@ -381,7 +382,7 @@ async function startFor(ctx, state, project, record, account, vm, repository, st
   // On a workstation (ASS-435) the ticket's read-only copy, brought up to date first (AC4), and the setup's agent.sh.
   const vmArgs = vm ? [`ticket-folder=${machinePaths(vm).ticket}`, 'agent-sh=agent.sh'] : [];
   if (onWorkstation(vm)) await syncTicketCopy(remoteName(vm), ticketFolderOf(ctx, vm), { env: ctx.env });   // ASS-481: a cloud VM's too
-  await cli(ctx, ['agent:dispatch', name, `folder=${folder}`, `where=${vm ? vmWhereText(project, vm, repository) : confined ? confinedWhereText(folder, codeAt, join(ctx.root, 'agent.sh')) : whereText(ctx, folder, container, containerFolder, repository)}`, `project-code-folder=${codeFolder(project, vm, codeAt, repository)}`, ...vmArgs, ...aboutArgs]);
+  await cli(ctx, ['agent:dispatch', name, `folder=${folder}`, `where=${vm ? vmWhereText(project, vm, repository) : confined ? confinedWhereText(folder, codeAt, join(ctx.root, 'agent.sh')) : whereText(ctx, folder, container, containerFolder, repository)}`, `project-code-folder=${codeFolder(project, vm, codeAt, repository)}`, ...vmArgs, ...aboutArgs, ...extra]);
   const live = { name, project: project.id, record, repository, startedAt: ctx.now(), result: null, exited: null, cost: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, sessionRecorded: false, rateLimit: null, pending: null, pendingThisTurn: false,
     vm: vm ?? null, payment, kind: payment ? (payment === 'api' ? 'anthropic' : 'claude') : vm ? credentialKindOf(ctx, project.id, vm) : kindOfAccount(account) };
   live.agent = startAgent({
@@ -666,7 +667,8 @@ export async function dispatch(ctx, state) {
       const vm = vmFor(state, project, step, context.workItem, context.variation);
       await takeWorkspace(ctx, step, project, context.workItem, context.variation);
       const { records, account } = await create(ctx, project, pays.payment, [run.project, run['state-engine'], run.state, step.action.prompt, String(count), String(inContainer(step, project)), ticket ?? '-', (ticket === context.workItem && !elsewhere ? context.variation : undefined) ?? '-', run.id, problemOf(run, state.transient, { harness: state.harness, project: ticketProjectOf(state, run.id) ?? run.project, history: blockHistory(found(state, { project: run.project, 'work-item': context.workItem, variation: context.variation }).variation) })], step, state.harness);
-      for (const record of records) await startFor(ctx, state, project, record, account, vm, where?.repository, step, pays.payment);
+      const extra = sentBackArgs(ctx, run, step, context);
+      for (const record of records) await startFor(ctx, state, project, record, account, vm, where?.repository, step, pays.payment, extra);
     })).finally(done);
     state = ctx.load();
   }
@@ -728,6 +730,24 @@ export async function dispatch(ctx, state) {
       })).finally(done);
       state = ctx.load();
     }
+  }
+}
+
+// sentBackArgs(ctx, run, step, context) — agent:dispatch's sent-back=<text>
+// for a run's Generate Solution (grouped-build, v2-build: a step
+// generate-solution running generate-solution-grouped): who sent it back
+// and the failure, read from the ticket's work folder (sent-back.js
+// sentBackText), so a send-back is never taken for "already done"; none —
+// agent:dispatch then fills {sent-back} empty — on a first entry, another
+// step, or one whose text could not be made.
+export function sentBackArgs(ctx, run, step, context) {
+  if (step?.id !== 'generate-solution' || step.action?.prompt !== 'generate-solution-grouped' || !context?.workItem || !context.variation) return [];
+  try {
+    const text = sentBackText(join(ctx.paths.projects, run.project, 'work', context.workItem), context.variation, run['state-changes'] ?? []);
+    return text ? [`sent-back=${text}`] : [];
+  } catch (error) {
+    ctx.log(PHASE, `${context.workItem} ${context.variation}: why Generate Solution was sent back could not be read: ${error.message}`);
+    return [];
   }
 }
 

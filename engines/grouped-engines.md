@@ -13,7 +13,7 @@ rollback.
 | Backlog, Committed | (plain steps) | |
 | Setup | `grouped-setup` | Check Setup Complete, Create VM, Mark Setup Complete |
 | Plan | `grouped-plan` | Extract Acceptance Criteria, Root Cause Analysis, Review Root Cause Analysis, Write Execution Plan, Write Test Plan, Enrich Automated Test Data, Review Plan |
-| Build | `grouped-build` | Refresh the Reference Repositories, Generate Automated Tests, Generate Solution, Address Merge Request Feedback (only from Await Sequential Merge), Check the Feedback Round, Merge the Awaited (`grouped-merge`; only from Await Sequential Merge, only with `merges-awaited`), Await Sequential Merge, Refresh the Reference Repositories Before Testing, Automated Testing, CI Checks, Code Review, Security Review |
+| Build | `grouped-build` | Refresh the Reference Repositories, Generate Automated Tests, Note the Send-Back (only from a failing check or review), Generate Solution, Check the Solution Changed, Address Merge Request Feedback (only from Await Sequential Merge), Check the Feedback Round, Merge the Awaited (`grouped-merge`; only from Await Sequential Merge, only with `merges-awaited`), Await Sequential Merge, Refresh the Reference Repositories Before Testing, Automated Testing, CI Checks, Code Review, Security Review |
 | Test | `grouped-test` | Local Testing (`grouped-local-testing`), Steps to Test (`grouped-steps-to-test`) |
 | Document | `grouped-document` | Update Documentation, Update Merge Request Details, Check Merge Request Details, Add Screenshots to Merge Request |
 | Review | `grouped-review` | Explain the Change, Risk Assessment, AI Token Expense Check, Payment Gate, Variation Selection |
@@ -140,6 +140,24 @@ src/agent-cli/merge-requests.bash) always, plus project.json's
 simple patterns (`*` any run of characters, `?` one) matched whole in any
 case. A value that is not a list of non-empty strings fails
 `merge-request:view` and the checks that read review comments, naming it.
+
+Generate Solution is told why it was sent back, and a send-back that changes
+nothing ends Build at Blocked at once. Check Numbered Files, Automated
+Testing, CI Checks, Code Review and Security Review send it back through Note
+the Send-Back (`merge-request:solution-heads … record {run}`), which records
+the ticket's merge requests' heads in `solution-heads-<variation>.json`.
+Control then fills the prompt's `{sent-back}` (`src/control/sent-back.js`):
+the step that sent it back and the failure itself, read from that step's
+work file — the ✗ checks and their failing lines from
+`ci-checks-results-<variation>.md` or `automated-test-results-<variation>.md`,
+the files to renumber from `numbered-files-check-<variation>.md`, or the
+review's findings (`is-approved: false`) — at most 4 KB. On a first entry it
+is empty. After the turn, Check the Solution Changed (`… compare {run}`) sends
+a send-back whose heads did not move (none pushed, none created) to Blocked,
+the failure as the variation's feedback and in `change-log-<variation>.md`,
+rather than round the loop to a max-visits cap. A first entry, no usable
+record, or a forge read that fails goes on to Await Sequential Merge as
+before.
 
 Every dependency waited on is the variation's own merge request, and before
 ASS-361 nothing in Build acted on its review: Release's Address Merge Request

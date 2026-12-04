@@ -63,6 +63,23 @@ test('agent:dispatch writes the ticket as it stands now to {ticket-folder}/ticke
   assert.equal(JSON.parse(readFileSync(join(f.dir, 'projects', 'p', 'work', 'ABC-3', 'ticket.json'), 'utf8')).variation.name, 'A');
 });
 
+// Generate Solution sent back (control's sent-back=, src/control/sent-back.js): {sent-back} the step and the failure,
+// literally (an & in it stays one), or — none given, a first entry — nothing, the prompt as it read before.
+test('agent:dispatch fills {sent-back} from control\'s sent-back=, literally; none given, it renders as the blank line the prompt had', async () => {
+  const f = fixture();
+  const real = readFileSync(join(import.meta.dirname, '..', '..', 'prompts', 'generate-solution-grouped', 'prompt.txt'), 'utf8');
+  writeFileSync(join(f.dir, 'prompts', 'generate-solution', 'prompt.txt'), real);
+  await f.agent('agent:dispatch', 'Daredevil');
+  const plain = f.inbox('Daredevil')[0];
+  assert.doesNotMatch(plain, /\{sent-back\}|sent back by/);
+  assert.match(plain, /Build the solution for ticket ABC-3, variation A of project p\.\n\nVariation A's brief:/);
+  const why = '\nYou were sent back by CI Checks (ci-checks): CI checks failing (ci-checks-results-A.md):\n- ✗ app: lint (exit 1)\n  `a && b 2>&1`\nFix this first.\n';
+  await f.agent('agent:dispatch', 'Daredevil', `sent-back=${why}`);
+  const sent = f.inbox('Daredevil').at(-1);
+  assert.ok(sent.includes(`Build the solution for ticket ABC-3, variation A of project p.\n${why}\nVariation A's brief:`), sent.slice(0, 600));
+  assert.doesNotMatch(sent, /\{sent-back\}/);
+});
+
 // ASS-240 AC4: written on dispatch alone, ticket.json goes stale as scripted steps, Jira and the merge request move on:
 // it says so itself — when it was written, and that the active sprint is the current record.
 test('ASS-240 AC4: ticket.json is labelled a snapshot from the last dispatch: when it was written, and where the ticket stands now', async () => {
