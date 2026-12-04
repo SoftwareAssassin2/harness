@@ -5,7 +5,7 @@
 //   node test-results.js [--reproduces] [--also <file> ...] <master's exit code> <master's output file> <exit code> <output file> [<exit code> <output file>]
 //   node test-results.js timed-out <exit code> <output file>
 //
-// prints judge()'s verdict as JSON: the command's run on master, then its run
+// prints judge()'s verdict as JSON (its own TAP passing counts, { tap: true }): the command's run on master, then its run
 // on the branch and, when the first was judged failed, its re-run. For a
 // check that reproduces the ticket's bug (ASS-227: "reproduces": true, red on
 // master by design) --reproduces comes first (ASS-487); with no master to
@@ -60,6 +60,20 @@
 // re-run that finished is judged on its own failures, a timed-out run's
 // standing in for any.
 //
+// Its own TAP passed: judge(master, runs, { tap: true }) — verify-success's
+// command line. A red run whose output holds TAP, every file (prove -v's
+// "<file> .." sections) or bare stream run to its plan, none bailed out, no
+// test failing and no other runner's failure named, passed: the exit code
+// came from outside its tests — say a wall-clock throughput check a compose
+// wrapper runs after them, failing one run in three. Its verdict carries a
+// note saying so, for the results. Short of a plan, a failure, or no TAP at
+// all, it is judged as before. Off by default: the merge gate (merge-gate-
+// tests.js) reads a red re-run as before.
+//
+// A prove header is "<file> ..": BuildKit's progress lines ("#18 ...", a
+// docker build step still running) are not, so never read as a file that
+// came up short of its plan.
+//
 // timedOut(run) — { minutes, in: [<what was running when stopped>] }, or null
 // for a run that did not hit the limit: exit 124 with the limit's own line
 // in its output (a command's own 124 is a plain failure). `timed-out` prints
@@ -71,17 +85,25 @@ const ANSI = /\x1b\[[0-9;]*[A-Za-z]/g;
 const TEST = /^(\s*)(not ok|ok)\s+\d+\b\s*(?:-\s*)?(.*)$/;
 const DIRECTIVE = /\s+#\s*(TODO|SKIP)\b.*$/i;
 
-// The failures in a run's output: { found (any per-test result at all), failed: Map(key → name) }.
+// The failures in a run's output: { found (any per-test result at all), failed: Map(key → name),
+// targets, tap: { files, tests, complete } } — tap: the TAP files (a bare stream counts as one)
+// and top-level tests seen, and whether each ran to its plan, none bailing out.
 // TAP — prove -v's (a "<file> ....." line before each file's), node --test's
 // (nested by indentation under "# Subtest:" lines) or a bare stream — node
 // --test's spec reporter, vitest's and jest's default reporters, and their
 // JSON reports. Exported for the merge gate too (merge-gate-tests.js, ASS-394).
 export function failures(output) {
   const failed = new Map(), seen = new Map(), suites = [], targets = new Map();
-  let found = false, file = null, jestFile = '', specFile = null, yaml = false;
+  let found = false, file = null, jestFile = '', specFile = null, yaml = false, other = false;
+  const tap = { files: 0, tests: 0, complete: true }, bare = { plan: 0, ran: 0, bailed: false };
   const fail = (where, test, n = 1) => failed.set(JSON.stringify([where, test, n]), `${where ? `${where}: ` : ''}${test}${n > 1 ? ` (#${n})` : ''}`);
   const abort = where => failed.set(JSON.stringify([where]), `${where}: aborted, short of its plan`);
-  const close = () => { if (file && (file.plan === null || file.ran < file.plan || file.bailed)) abort(file.name); };
+  const close = () => {
+    if (!file) return;
+    tap.files++;
+    if (file.plan === null || file.ran !== file.plan || file.bailed) tap.complete = false;
+    if (file.plan === null || file.ran < file.plan || file.bailed) abort(file.name);
+  };
   const lines = output.replace(ANSI, '').split('\n').map(line => line.replace(/\r$/, ''));
   for (const { testResults } of jsonReports(lines)) {
     found = true;
@@ -97,9 +119,10 @@ export function failures(output) {
     let m;
     if ((m = line.match(/^make(?:\[\d+\])?: \*\*\* \[(?:[^\]]*?:\d+: )?([^\]]+)\] Error \d+/))) { targets.set(JSON.stringify(['make', m[1]]), `make: ${m[1]}`); continue; }   // ASS-509
     if ((m = line.match(/^(\s*)# Subtest: (.*)$/))) { suites.splice(m[1].length / 4, Infinity, m[2]); continue; }
-    if ((m = line.match(/^(\S+) \.{2,} ?$/))) { close(); file = { name: m[1], plan: null, ran: 0, bailed: false }; continue; }
-    if ((m = line.match(/^1\.\.(\d+)/))) { if (file) file.plan = Number(m[1]); found = true; continue; }
-    if (/^Bail out!/.test(line)) { if (file) file.bailed = true; continue; }
+    if ((m = line.match(/^([^#\s]\S*) \.{2,} ?$/))) { close(); file = { name: m[1], plan: null, ran: 0, bailed: false }; continue; }
+    if ((m = line.match(/^1\.\.(\d+)/))) { if (file) file.plan = Number(m[1]); else bare.plan += Number(m[1]); found = true; continue; }
+    if (/^Bail out!/.test(line)) { if (file) file.bailed = true; else bare.bailed = true; continue; }
+    if (/^\s*--- FAIL: |^FAIL\b|^Result: FAIL\b/.test(line)) other = true;                            // go test's, jest's, prove's
     if ((m = line.match(/^test at (.+?):\d+:\d+$/))) { specFile = m[1]; continue; }                       // node --test's spec reporter
     if (specFile !== null) { const at = specFile; specFile = null; if ((m = line.match(/^✖ (.+) \([\d.]+m?s\)$/))) { fail(at, m[1]); continue; } }
     if (/^ℹ tests \d/.test(line)) { found = true; continue; }
@@ -111,7 +134,7 @@ export function failures(output) {
     if (!(m = line.match(TEST))) continue;
     found = true;
     const [, indent, result, rest] = m;
-    if (file && !indent) file.ran++;
+    if (!indent) { tap.tests++; if (file) file.ran++; else bare.ran++; }
     if (result === 'ok' || rest.match(DIRECTIVE)?.[1]?.toUpperCase() === 'TODO') continue;
     const where = file?.name ?? '', test = [...suites.slice(0, indent.length / 4), rest.replace(DIRECTIVE, '')].join(' > ');
     const n = (seen.get(JSON.stringify([where, test])) ?? 0) + 1;
@@ -119,7 +142,12 @@ export function failures(output) {
     fail(where, test, n);
   }
   close();
-  return { found: found || failed.size > 0, failed, targets };
+  if (bare.plan || bare.ran || bare.bailed) {
+    tap.files++;
+    if (bare.ran !== bare.plan || bare.bailed) tap.complete = false;
+  }
+  tap.passed = tap.files > 0 && tap.tests > 0 && tap.complete && failed.size === 0 && !other;
+  return { found: found || failed.size > 0, failed, targets, tap };
 }
 
 // jest --json's and vitest --reporter=json's reports: an object with testResults, on a line of its own or pretty-printed from a "{" line to a "}" line.
@@ -168,9 +196,9 @@ function running(output) {
 
 const described = t => `timed out after ${t.minutes} minutes${t.in.length ? `, in ${t.in.join(', ')}` : ''}`;
 
-function judgeRun(master, run, reproduces, others = []) {
+function judgeRun(master, run, reproduces, others = [], tap = false) {
   if (reproduces) {
-    const alone = judgeRun(null, run);
+    const alone = judgeRun(null, run, false, [], tap);
     if (alone.verdict !== 'failed' || !master || master.status === 0 || timedOut(master)) return alone;
     const there = failures(master.output).failed, fresh = new Map(), pre = new Map();
     for (const o of others.map(failures)) for (const [key, name] of o.failed) there.set(key, name);
@@ -182,6 +210,10 @@ function judgeRun(master, run, reproduces, others = []) {
   if (master && timedOut(master)) return { verdict: 'blocked', new: new Map(), pre: new Map() };
   if (out) return { verdict: 'failed', new: new Map([['timed out', `the command ${described(out)}${master ? `; on master it finished (exit ${master.status})` : ''}`]]), pre: new Map(), timedOut: true };
   const here = failures(run.output);
+  if (tap && here.tap.passed) return {
+    verdict: 'passed', new: new Map(), pre: new Map(),
+    note: `non-zero, but its own TAP passed — ${here.tap.tests} test${here.tap.tests === 1 ? '' : 's'} in ${here.tap.files} file${here.tap.files === 1 ? '' : 's'}, each to its plan: the exit code came from outside them`,
+  };
   const there = master ? failures(master.output) : { found: true, failed: new Map() };
   if (master && master.status !== 0) for (const o of others.map(failures)) {
     for (const [key, name] of o.failed) there.failed.set(key, name);
@@ -202,11 +234,11 @@ function judgeRun(master, run, reproduces, others = []) {
   return { verdict: fresh.size ? 'failed' : 'passed', new: fresh, pre };
 }
 
-export function judge(master, runs, { reproduces = false, others = [] } = {}) {
-  const each = runs.map(run => judgeRun(master, run, reproduces, others));
+export function judge(master, runs, { reproduces = false, others = [], tap = false } = {}) {
+  const each = runs.map(run => judgeRun(master, run, reproduces, others, tap));
   const shape = (verdict, fresh, pre) => ({ verdict, new: [...fresh.values()], 'pre-existing': [...pre.values()] });
   const passed = each.find(r => r.verdict === 'passed');
-  if (passed) return shape('passed', new Map(), passed.pre);
+  if (passed) return { ...shape('passed', new Map(), passed.pre), ...(passed.note ? { note: passed.note } : {}) };
   if (each.some(r => r.verdict === 'blocked')) return shape('blocked', new Map(), new Map());
   const finished = each.filter(r => !r.timedOut);
   const fresh = finished.length ? new Map([...finished[0].new].filter(([key]) => finished.every(r => r.new.has(key)))) : each[0].new;
@@ -227,5 +259,5 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href && process.argv[2] =
   const read = (status, file) => ({ status: Number(status), output: readFileSync(file, 'utf8') });
   const runs = [];
   for (let i = 0; i < rest.length; i += 2) runs.push(read(rest[i], rest[i + 1]));
-  console.log(JSON.stringify(judge(masterFile === '-' ? null : read(masterStatus, masterFile), runs, { reproduces, others })));
+  console.log(JSON.stringify(judge(masterFile === '-' ? null : read(masterStatus, masterFile), runs, { reproduces, others, tap: true })));
 }

@@ -14,7 +14,7 @@ import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { judge, timedOut } from '../../src/agent-cli/automated-tests/test-results.js';
+import { judge, timedOut, failures } from '../../src/agent-cli/automated-tests/test-results.js';
 
 const branch = readFileSync(new URL('./fixtures/example-shop-api-db-e2e.txt', import.meta.url), 'utf8');
 const PARITY = 'ok 217 - parity: search_result_browse.brand_names = product_overview.brand_names on a product that has brands';
@@ -398,4 +398,90 @@ test('ASS-521 AC2: --also never sets aside a reproducing run naming no test (ASS
   assert.equal(v.verdict, 'failed');
   assert.match(v.new.join('\n'), /the ticket's bug still reproduces/);
   assert.deepEqual(judge(A_MASTER_ABORT, [{ status: 0, output: 'ok\n' }], { reproduces: true, others: [B_MASTER.output] }), { verdict: 'passed', new: [], 'pre-existing': [] });
+});
+
+// Its own TAP passed: a compose-based pgTAP run (BuildKit's progress lines, prove -v for the
+// file the entry names and a shared concurrency file) whose wrapper then runs a wall-clock
+// throughput check that misses its rate on a loaded machine, exiting 1 after every test passed.
+const BUILDKIT = [
+  'local e2e build [example-api-db-e2e]: docker compose build',
+  '#18 [pgtap internal] load build context',
+  '#18 ...',
+  '#35 [pgtap stage-1 2/36] RUN apt-get update',
+  '#35 ...',
+  '#18 transferring context: 6.85MB 0.5s done',
+  '#18 DONE 0.6s',
+].join('\n');
+const PROVE = (file, plan, results) => [`${file} .. `, `1..${plan}`, ...results, results.every(r => r.startsWith('ok')) ? 'ok' : 'Failed', ''].join('\n');
+const oks = n => Array.from({ length: n }, (_, i) => `ok ${i + 1} - check ${i + 1}`);
+const COMPOSE = tests => [
+  BUILDKIT,
+  'Running concurrency pgTAP...',
+  PROVE('/concurrency/review.sql', 3, oks(3)),
+  'All tests successful.',
+  'Running pgTAP tests...',
+  tests,
+  'Running bulk-write contention test (ABC-1)...',
+  'bulk-permit contention: fresh: granted 154140672 bytes in 22 s = 7006394 B/s, want 8388608 +/-10%',
+  '=== local e2e-compose-test: FAILED (rc=1) — last 100 log lines per service ===',
+  '',
+].join('\n');
+const OWN_PASSES = COMPOSE(PROVE('/tests/477_tail_key.sql', 4, oks(4)) + 'All tests successful.\nResult: PASS');
+
+test('a BuildKit progress line ("#18 ...") is no prove file: never "aborted, short of its plan"', () => {
+  const { failed, tap } = failures(OWN_PASSES);
+  assert.deepEqual([...failed.values()], []);
+  assert.deepEqual(tap, { files: 2, tests: 7, complete: true, passed: true });
+  // The progress lines alone, a red run naming nothing: no file named "#18" either.
+  assert.deepEqual([...failures(BUILDKIT).failed.values()], []);
+});
+
+test('its own TAP passed in full, the exit code non-zero from a suite run after it: passed, with a note saying so — master green, red or none', () => {
+  const v = judge({ status: 0, output: OWN_PASSES }, [red(OWN_PASSES)], { tap: true });
+  assert.equal(v.verdict, 'passed');
+  assert.deepEqual(v.new, []);
+  assert.match(v.note, /^non-zero, but its own TAP passed — 7 tests in 2 files, each to its plan/);
+  assert.equal(judge(red(OWN_PASSES), [red(OWN_PASSES)], { tap: true }).verdict, 'passed');
+  assert.equal(judge(null, [red(OWN_PASSES)], { reproduces: true, tap: true }).verdict, 'passed');
+  // Off (the merge gate's reading): judged as before — red naming no test, master green, failed.
+  const off = judge({ status: 0, output: OWN_PASSES }, [red(OWN_PASSES)]);
+  assert.equal(off.verdict, 'failed');
+  assert.equal(off.note, undefined);
+});
+
+test('its own TAP short of its plan, bailed out or failing still fails, the note never given', () => {
+  const short = COMPOSE(PROVE('/tests/477_tail_key.sql', 5, oks(4)));
+  const v = judge({ status: 0, output: OWN_PASSES }, [red(short)], { tap: true });
+  assert.equal(v.verdict, 'failed');
+  assert.deepEqual(v.new, ['/tests/477_tail_key.sql: aborted, short of its plan']);
+  assert.equal(v.note, undefined);
+  const failing = COMPOSE(PROVE('/tests/477_tail_key.sql', 4, [...oks(3), 'not ok 4 - check 4']));
+  assert.deepEqual(judge({ status: 0, output: OWN_PASSES }, [red(failing)], { tap: true }).new, ['/tests/477_tail_key.sql: check 4']);
+  const bailed = COMPOSE(PROVE('/tests/477_tail_key.sql', 4, [...oks(4), 'Bail out! the database went away']));
+  assert.equal(judge({ status: 0, output: OWN_PASSES }, [red(bailed)], { tap: true }).verdict, 'failed');
+  // A bare TAP stream short of its plan, or no TAP at all, is no pass either.
+  assert.equal(judge({ status: 0, output: '' }, [red('1..3\nok 1 - a\nok 2 - b\n')], { tap: true }).verdict, 'failed');
+  assert.equal(judge({ status: 0, output: '' }, [red('1..2\nok 1 - a\nok 2 - b\n')], { tap: true }).verdict, 'passed');
+  assert.equal(judge({ status: 0, output: '' }, [red('make: *** [Makefile:1: test] Error 1\n')], { tap: true }).verdict, 'failed');
+  // Another runner's failure beside a passing TAP (go test's) is still red.
+  assert.equal(judge({ status: 0, output: '' }, [red('1..1\nok 1 - a\n--- FAIL: TestX (0.01s)\nFAIL\n')], { tap: true }).verdict, 'failed');
+});
+
+test('a file aborted short of its plan on master too, for the same entry, is pre-existing — not new', () => {
+  const short = COMPOSE(PROVE('/tests/477_tail_key.sql', 5, oks(4)));
+  const v = judge(red(short), [red(short)], { tap: true });
+  assert.equal(v.verdict, 'passed');
+  assert.deepEqual(v['pre-existing'], ['/tests/477_tail_key.sql: aborted, short of its plan']);
+  // Reproducing (ASS-487): master red with the same abort sets it aside too.
+  assert.equal(judge(red(short), [red(short)], { reproduces: true, tap: true }).verdict, 'passed');
+});
+
+test('the command line judges its own TAP: a red run whose TAP passed prints passed, with its note', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'own-tap-'));
+  const out = join(dir, 'out.txt'), master = join(dir, 'master.txt'), cli = fileURLToPath(new URL('../../src/agent-cli/automated-tests/test-results.js', import.meta.url));
+  writeFileSync(out, OWN_PASSES);
+  writeFileSync(master, OWN_PASSES);
+  const v = JSON.parse(execFileSync('node', [cli, '--reproduces', '0', master, '1', out], { encoding: 'utf8' }));
+  assert.equal(v.verdict, 'passed');
+  assert.match(v.note, /its own TAP passed/);
 });

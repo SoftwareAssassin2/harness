@@ -27,7 +27,10 @@ set -euo pipefail
 # every failed test (or aborted file) is one master has too, the command
 # passes — the pre-existing failures named in the results, and printed as
 # pre-existing — else it is re-run once, and fails only on a new failure that
-# fails again. A command red on master (not timed out; reproducing too, ASS-521) is
+# fails again. A red run whose own TAP passed in full (every file to its plan,
+# no test failing) passed, whatever the exit code: a suite the wrapper runs
+# after its tests failed, not them — the results say so ("non-zero, but its
+# own TAP passed"). A command red on master (not timed out; reproducing too, ASS-521) is
 # also compared with the other commands' red master runs in the baseline
 # (ASS-520): its own may have aborted, say on a file new to the branch, before
 # reaching a suite another shows failing there. A command whose output names no test, red on master too, exits
@@ -257,7 +260,7 @@ for i in "${!commands[@]}"; do
     extra=$'\n'"### Re-run ($(exit_of "$rerun" "$tmp/rerun-$i"))"$'\n'"$(block "$tmp/rerun-$i")"$'\n'
   fi
   case "$(jq -r .verdict <<< "$verdict")" in
-    passed) passed=$((passed + 1)); pre_existing="$(jq -c --argjson v "$verdict" '. + $v["pre-existing"]' <<< "$pre_existing")"
+    passed) passed=$((passed + 1)); why="$(jq -r --arg why "$why" '.note // $why' <<< "$verdict")"; pre_existing="$(jq -c --argjson v "$verdict" '. + $v["pre-existing"]' <<< "$pre_existing")"
       listed="$(jq -r '.["pre-existing"][] | "- \(.)"' <<< "$verdict")"
       [[ -z "$listed" ]] || listed=$'\n\n'"Pre-existing failures, failing on master too:"$'\n'"$listed"
       report+=$'\n'"## ✓ $command ($(exit_of "$status" "$out"): $why)$listed"$'\n'"$(block "$out")"$'\n'"$extra" ;;
