@@ -59,6 +59,7 @@
 here_wsv="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 wsv_assignments="${ASSIGNMENTS_FILE:-$here_wsv/../../data/assignments.json}"
 wsv_trees_script="$here_wsv/workstation/on-workstation/step-trees.sh"
+source "$here_wsv/merge-request-title.bash"   # harness_commit_message: a step's leftovers committed as "chore: …" (a GitLab push rule)
 wsv_pull_script="$here_wsv/workstation/on-workstation/pull-images.sh"
 wsv_hooks_script="$here_wsv/workstation/on-workstation/git-hooks.sh"
 
@@ -297,7 +298,7 @@ wsv_trees() {
   if [[ "$mode" == start ]]; then
     args=(start "$slug")
   else
-    args=(end "$slug" "${7:-incomplete}" "${8:-$key $variation: work its step left uncommitted, committed by the harness at the end of the step (ASS-468)}")
+    args=(end "$slug" "${7:-incomplete}" "${8:-$(harness_commit_message "commit what its step left uncommitted ($key $variation)")}")
   fi
   tmp="$(mktemp -d)"
   cat "$wsv_hooks_script" "$wsv_trees_script" | machine_run --workdir / "$machine" -- bash -s -- "${args[@]}" "${specs[@]+"${specs[@]}"}" > "$tmp/out" 2> "$tmp/err" 7>&- || rc=$?

@@ -95,7 +95,7 @@ base="$(default_branch "$workspace")"
 repo="$(repo_path "$workspace")"
 
 if [[ "$(git -C "$folder" rev-list --count "origin/$base..$branch" 2>/dev/null || echo 0)" == 0 ]]; then
-  git -C "$folder" commit --quiet --allow-empty -m "$key: start" >/dev/null
+  git -C "$folder" commit --quiet --allow-empty -m "$(harness_commit_message "start $key")" >/dev/null
 fi
 git -C "$folder" push --quiet -u origin "$branch"
 created=false

@@ -111,7 +111,7 @@ test('merge-request:create pushes the branch (with a first commit when it has no
   const { stdout } = await f.agent('merge-request:create', 'p', 'ABC-3', 'A');
   assert.deepEqual(JSON.parse(stdout), { iid: 42, url: 'https://gitlab.com/group/project/-/merge_requests/42', created: true });
   assert.equal(git(f.origin, 'rev-parse', '--verify', 'refs/heads/change/ABC-3').length, 40);          // pushed
-  assert.equal(git(f.origin, 'log', '-1', '--format=%s', 'change/ABC-3'), 'ABC-3: start');             // the first commit, so the request has something to show
+  assert.equal(git(f.origin, 'log', '-1', '--format=%s', 'change/ABC-3'), 'chore: start ABC-3');       // the first commit, conventional (a GitLab push rule may require it), so the request has something to show
   assert.deepEqual(f.glabLog(), [
     'auth status',                                                         // logged in (ASS-54): asked once, first
     'api projects/group%2Fproject/repository/branches/change%2FABC-3',      // not there yet: asked again, two seconds later

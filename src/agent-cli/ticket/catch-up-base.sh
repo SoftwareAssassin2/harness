@@ -21,8 +21,8 @@ set -euo pipefail
 # 2. Numbered files (merge-request:check-numbered-files, the same rules):
 #    each that collides git mv'd to the name the check gives, every
 #    reference to its old name in a file the branch adds or changes
-#    rewritten, committed ("<KEY>: renumber <old> to <new>, its number taken
-#    (<reason>)") and pushed; an entry of automated-tests-<variation>.json
+#    rewritten, committed ("chore: renumber <old> to <new> (<KEY>)", its
+#    number taken and why in the body) and pushed; an entry of automated-tests-<variation>.json
 #    naming the old name recorded again with the new one
 #    (automated-tests:record); the check run again to confirm.
 # Each thing done, or not, goes in the change log (work.bash blocked_log,

@@ -22,7 +22,7 @@ source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../vm.bash"
 command=vm:step-end
 [[ $# -eq 3 || ( $# -eq 5 && "$4" == --completed && -n "$5" ) ]] || { echo "usage: $command <project> <ticket-key> <variation> [--completed <step>]" >&2; exit 1; }
 project="$1" key="$(tr '[:lower:]' '[:upper:]' <<< "$2")" variation="$3" completed=incomplete message=""
-[[ $# -eq 3 ]] || { completed=completed message="$key $variation $5: what the step left uncommitted, committed by the harness at its end (ASS-468)"; }
+[[ $# -eq 3 ]] || { completed=completed message="$(harness_commit_message "commit what $5 left uncommitted ($key $variation)")"; }
 vm="$(running_vm "$command" "$project" "$key" "$variation")"
 ! machine_remote "$vm" || { echo "$command: $key $variation's machine is a workstation's or a cloud VM's ($vm): workstation:release ends its steps there" >&2; exit 1; }
 wsv_trees "$command" "$vm" end "$project" "$key" "$variation" "$completed" "$message"

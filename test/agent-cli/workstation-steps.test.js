@@ -116,7 +116,7 @@ test('AC1, AC2, AC3, AC6, AC9: a step claims the workstation, its shared reposit
   assert.deepEqual(summary.committed, [{ repository: 'harness', branch: 'change/ABC-3.B-1', files: ['left.txt'] }]);
   assert.deepEqual(summary.discarded, []);
   assert.deepEqual(summary.pushed, [{ repository: 'harness', branch: 'change/ABC-3.B-1', commits: 1 }]);
-  assert.equal(git(s.origins.harness, 'log', '-1', '--format=%s', 'change/ABC-3.B-1'), 'ABC-3 B Generate Solution: what the step left uncommitted, committed by the harness at its end (ASS-468)');
+  assert.equal(git(s.origins.harness, 'log', '-1', '--format=%s', 'change/ABC-3.B-1'), 'chore: commit what Generate Solution left uncommitted (ABC-3 B)');
   assert.equal(git(s.origins.harness, 'show', 'change/ABC-3.B-1:left.txt'), 'left over');
 });
 

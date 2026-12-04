@@ -15,6 +15,9 @@ import { join, dirname } from 'node:path';
 import { lima, git, edit } from './vm-fixture.js';
 import { run, AGENT } from './harness-fixture.js';
 import { fakeForge } from '../support/fake-forge.js';
+import { fileURLToPath } from 'node:url';
+
+const TITLE = fileURLToPath(new URL('../../src/agent-cli/merge-request-title.bash', import.meta.url));
 
 const RUN = '77777777-7777-4777-8777-777777777777';
 const HUB = 'https://github.com/o/harness';
@@ -129,7 +132,9 @@ test('ASS-509 AC3/AC7: a numbered file whose number main took is renamed to the 
   assert.deepEqual(out.renumbered[0].references.toSorted(), ['automated-tests-A.json', 'db/plan.txt']);
   assert.ok(s.onOrigin('db/V3__events.sql') && !s.onOrigin('db/V2__events.sql') && s.onOrigin('db/V2__other.sql'), 'renamed, on top of main');
   assert.equal(git(s.origin, 'show', 'change/ABC-3-1:db/plan.txt'), 'apply V3__events.sql');
-  assert.match(git(s.origin, 'log', '-1', '--format=%s', 'change/ABC-3-1'), /^ABC-3: renumber V2__events\.sql to V3__events\.sql, its number taken \(2 is at or below the highest on main, 2\)$/);
+  // A conventional commit, so a GitLab push rule on commit messages lets it be pushed; the reason in its body.
+  assert.equal(git(s.origin, 'log', '-1', '--format=%s', 'change/ABC-3-1'), 'chore: renumber V2__events.sql to V3__events.sql (ABC-3)');
+  assert.equal(git(s.origin, 'log', '-1', '--format=%b', 'change/ABC-3-1'), 'ABC-3: renumber V2__events.sql to V3__events.sql, its number taken (2 is at or below the highest on main, 2).');
   assert.match(readFileSync(join(s.folder, 'automated-tests-A.json'), 'utf8'), /test -f db\/V3__events\.sql/, 'the recorded test names the new file');
   assert.doesNotMatch(readFileSync(join(s.folder, 'automated-tests-A.json'), 'utf8'), /V2__events\.sql/);
   assert.match(s.log(), /Renumbered the numbered files whose number is taken:\n- harness change\/ABC-3-1: db\/V2__events\.sql → db\/V3__events\.sql/);
@@ -172,6 +177,36 @@ test('ASS-509 AC2: a merge request opened on the forge is never rewritten — or
   git(s.origin, 'merge-base', '--is-ancestor', before, 'change/ABC-3-1');   // throws when the old head was rewritten away
   assert.ok(s.onOrigin('db/R__report.sql'));
   assert.equal(git(s.own, 'rev-parse', 'HEAD'), git(s.origin, 'rev-parse', 'change/ABC-3-1'), 'the local branch moved to what was pushed');
+});
+
+// A GitLab push rule on commit messages (e.g. '^(build|chore|…|flow)(\([a-z0-9._/-]+\))?!?: .{1,80}') refused the
+// merge commit's old "Merge origin/<base> into <branch>": it is a conventional commit now, cut to 80 characters after
+// "chore: ", or the project's own "catch-up-merge-message" template.
+const PUSH_RULE = /^(build|chore|ci|docs|feat|fix|perf|refactor|revert|style|test|flow)(\([a-z0-9._/-]+\))?!?: .{1,80}$/;
+test('a merge commit Bring the Base In makes is a conventional commit, "chore: merge origin/<base> into <branch>", that a GitLab push rule accepts; project.json\'s "catch-up-merge-message" overrides it', async () => {
+  const s = setup({ opened: '#5' });
+  const out = await s.fix();
+  assert.equal(out['caught-up'][0].status, 'merged', JSON.stringify(out));
+  const subject = git(s.origin, 'log', '-1', '--format=%s', 'change/ABC-3-1');
+  assert.equal(subject, 'chore: merge origin/main into change/ABC-3-1');
+  assert.match(subject, PUSH_RULE);
+  assert.equal(git(s.origin, 'log', '-1', '--format=%P', 'change/ABC-3-1').split(' ').length, 2, 'a merge commit');
+
+  const t = setup({ opened: '#5' });
+  edit(join(t.f.dir, 'projects', 'p', 'project.json'), p => { p['catch-up-merge-message'] = 'build(deps): bring {base} into {branch}'; });
+  assert.equal((await t.fix())['caught-up'][0].status, 'merged');
+  assert.equal(git(t.origin, 'log', '-1', '--format=%s', 'change/ABC-3-1'), 'build(deps): bring main into change/ABC-3-1');
+});
+
+test('harness_commit_message: "chore: <subject>", the subject cut to 80 characters, its body after a blank line', async () => {
+  const say = (...args) => run('bash', ['-c', 'source "$0"; harness_commit_message "$@"', TITLE, ...args]).then(r => r.stdout);
+  assert.equal(await say('merge origin/master into change/ABC-1234-2'), 'chore: merge origin/master into change/ABC-1234-2');
+  const long = await say(`merge origin/master into change/ABC-1234-2-${'x'.repeat(80)}`, 'Merge it all.');
+  const [subject, blank, body] = long.split('\n');
+  assert.match(subject, PUSH_RULE);
+  assert.equal(subject.length, 'chore: '.length + 80);
+  assert.ok(subject.endsWith('...'));
+  assert.deepEqual([blank, body], ['', 'Merge it all.']);
 });
 
 test('ASS-509 (ASS-423): an opened merge request whose branch the forge deleted (merged) is never pushed again; nor is a branch with nothing of its own beyond the base', async () => {

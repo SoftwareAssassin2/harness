@@ -823,7 +823,14 @@ running; never ticketed, no master check):
   the base merged in instead when the forced push is refused. Opened (it has
   a key): `origin/<base>` merged in and pushed plainly — a branch a merge
   request on the forge shows, reviewed and maybe approved, is never
-  rewritten. A merge request with a key whose branch is gone from origin
+  rewritten. The merge commit is a conventional commit, `chore: merge
+  origin/<base> into <branch>` (cut to 80 characters after `chore: `), so a
+  GitLab push rule requiring one lets it be pushed; project.json's
+  `"catch-up-merge-message"`, a template with `{base}` and `{branch}` (e.g.
+  `"build(deps): merge {base} into {branch}"`), replaces it, used as it is.
+  Every commit the harness itself makes on a ticket's branch is a `chore:`
+  one so (`harness_commit_message`, `merge-request-title.bash`): this, a
+  rename, a step's leftovers, a merge request's first commit. A merge request with a key whose branch is gone from origin
   (merged, its branch deleted), or a branch with no commit of its own beyond
   the base, is skipped: never pushed again (ASS-423). The rebase or merge is
   made on a detached HEAD and pushed from there, the local branch moved only
@@ -837,8 +844,8 @@ running; never ticketed, no master check):
   it in a file the branch adds or changes rewritten — its path, or its name
   standing alone, never inside a longer name nor the same name under another
   folder — only those files staged (never an untracked file in the
-  checkout), committed (`<KEY>: renumber <old> to <new>, its number taken
-  (<reason>)`) and pushed (never forced), and an entry of
+  checkout), committed (`chore: renumber <old> to <new> (<KEY>)`, its body
+  `<KEY>: renumber <old> to <new>, its number taken (<reason>).`) and pushed (never forced), and an entry of
   `automated-tests-<variation>.json` naming it recorded again with the new
   name by the same rule (`automated-tests:record`); the check is run again,
   and what still collides is not mechanical;
