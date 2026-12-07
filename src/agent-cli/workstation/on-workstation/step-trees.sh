@@ -15,6 +15,13 @@
 # branch's planned base (empty: origin's default branch) and its url (to
 # clone it when it is missing; the rest of the argument, colons and all).
 # <slug> is the variation's: <KEY>, or <KEY>.<variation> for one other than A.
+# Merge requests stacked in one repository (one on another's branch) give
+# their branches top first, joined by "~" (<top>~…~<bottom>), the base the
+# bottom's: each is the variation's own; a step starts on the highest of them
+# that exists (locally or on GitLab), which holds the change of every one
+# beneath it — so a step testing the variation's change tests all of it, not
+# the bottom's part only — else on the bottom, made from the base; its end
+# pushes each of them.
 #
 # ASS-480 (with ASS-478, which pushes only the variation's own planned
 # branch): a branch is the variation's own when it is its branch in that
@@ -112,7 +119,8 @@ merged() {
 upper() { tr '[:lower:]' '[:upper:]' <<< "$1"; }
 # own <branch> — ASS-480: the variation's own: its branch in this repository, or named change/<slug>-<n>.
 own() {
-  [ -n "$branch" ] && [ "$1" = "$branch" ] && return 0
+  local s
+  for s in ${stack[@]+"${stack[@]}"}; do [ "$1" = "$s" ] && return 0; done
   [[ "$1" =~ ^change/(.+)-[0-9]+$ ]] && [ "$(upper "${BASH_REMATCH[1]}")" = "$(upper "$slug")" ]
 }
 # ahead <branch> — how many of its commits GitLab lacks (on no branch of origin's, as last fetched).
@@ -146,7 +154,9 @@ STRAY="not this ticket variation's branch, and parted from GitLab's, which moved
 mkdir -p "$R/repos"
 
 for spec in "$@"; do
-  IFS=: read -r name branch base url <<< "$spec"
+  IFS=: read -r name branches base url <<< "$spec"
+  stack=(); [ -z "$branches" ] || IFS='~' read -r -a stack <<< "$branches"
+  branch="${stack[0]-}"   # the top of its stack (at the start: the highest that exists, below)
   d="$R/repos/$name"
   if [ ! -d "$d/.git" ]; then
     [ "$mode" = start ] || continue
@@ -181,7 +191,9 @@ for spec in "$@"; do
     # never forced.
     # ASS-480: another ticket's stray branches, set aside once the default branch is checked out (below).
     aside=""; [ -z "$fetched" ] || aside="$(strays)"
-    b="$branch"
+    # Each branch of its stack, bottom first.
+    for (( i = ${#stack[@]} - 1; i >= 0; i-- )); do
+    b="${stack[i]}"
     if [ -n "$b" ] && [ "$b" != "$default" ] && [ "$b" != master ] && [ "$b" != main ] && git show-ref -q --verify "refs/heads/$b"; then
       if gone "$b"; then
         n="$(git rev-list --count "refs/heads/$b" --not "origin/$default" 2>/dev/null)"
@@ -199,6 +211,7 @@ for spec in "$@"; do
         fi
       fi
     fi
+    done
     # A detached HEAD's commits on no branch are not kept: named, as the default branch's are.
     if [ -z "$on" ] && lost="$(git log --format='%h %s' HEAD --not --branches --remotes=origin 2>/dev/null)" && [ -n "$lost" ]; then
       printf '!master-reset\t%s\t%s\t%s\n' "$name" "(detached)" "$(paste -sd';' - <<< "$lost" | sed 's/;/; /g' | cut -c1-1000)"
@@ -229,6 +242,7 @@ for spec in "$@"; do
     say "discarded changes a step that did not end cleanly left uncommitted ($f)"
   fi
   hint="$branch"
+  [ "${#stack[@]}" -le 1 ] || hint="$branch (the top of its stack; beneath it: $(printf '%s, ' "${stack[@]:1}" | sed 's/, $//'))"
   [ -n "$hint" ] || hint="the ticket's branch for this repository, change/$slug-<id> (none is planned in it yet: agent.sh ticket:add-merge-request plans one)"
   harness_hooks "$d" "$default" "$hint" || say "could not install the harness's git hooks"
   # Stale branches pruned (ASS-478), after a fetch that worked: a branch GitLab deleted whose work is all on its default
@@ -249,6 +263,15 @@ for spec in "$@"; do
   if [ -n "$fetched" ]; then
     aside="$(strays)"
     while IFS= read -r b; do [ -z "$b" ] || set_aside "$b" "$STRAY"; done <<< "$aside"
+  fi
+  # A stack: the highest of its branches that exists, here or on GitLab (after the set-asides above); none yet, its
+  # bottom, made from the base.
+  if [ "${#stack[@]}" -gt 1 ]; then
+    branch="${stack[${#stack[@]}-1]}"
+    for s in "${stack[@]}"; do
+      if git show-ref -q --verify "refs/heads/$s" || git show-ref -q --verify "refs/remotes/origin/$s"; then branch="$s"; break; fi
+    done
+    [ "$branch" = "${stack[0]}" ] || say "the top of its stack, ${stack[0]}, is not made yet: on $branch"
   fi
   if [ -n "$branch" ]; then
     if git show-ref -q --verify "refs/heads/$branch"; then

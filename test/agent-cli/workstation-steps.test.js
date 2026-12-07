@@ -523,3 +523,84 @@ test('ASS-503 AC3: vm:step-start with a failing install exits non-zero, stderr n
   assert.match(stderr, /example-corpus: deps installed/);
   assert.equal(s.calls().length, 2);
 });
+
+// Merge requests stacked in one repository (MR 2 on MR 1's branch, depends-on [1]): every step starts on the top of the
+// stack, which holds the whole change — a test step on the bottom would find MR 2's code absent — and a step's end
+// pushes each of the stack's branches.
+test('a stack of merge requests in one repository: a step starts on its top (the highest made yet), and its end pushes every branch of it', async () => {
+  const s = wsFixture();
+  // The declaration where the claim reads it (HARNESS_HOME's), as well as the fixture's ~/.harness.
+  writeFileSync(join(s.w.harnessHome, 'vm-credentials.json'), readFileSync(join(s.env.HOME, '.harness', 'vm-credentials.json')));
+  await connected(s);
+  const one = { id: 1, repository: s.origins.harness, branch: 'change/ABC-3.B-1', base: 'main', status: 'Not Created', 'depends-on': [] };
+  const two = { id: 2, repository: s.origins.harness, branch: 'change/ABC-3.B-2', base: 'change/ABC-3.B-1', status: 'Not Created', 'depends-on': [1] };
+  plan(s, 'B', [one, two]);
+  const repo = s.repo('harness');
+
+  // Neither made yet: on the bottom, made from its base.
+  const first = await s.result('workstation:claim', 'p', 'ABC-3', 'B');
+  assert.equal(first.code, 0, first.err);
+  assert.equal(head(repo), 'change/ABC-3.B-1');
+  assert.match(first.err, /made change\/ABC-3\.B-1 from origin\/main/);
+  assert.match(first.err, /the top of its stack, change\/ABC-3\.B-2, is not made yet: on change\/ABC-3\.B-1/);
+  assert.equal(git(repo, 'config', 'harness.ticket-branch'), 'change/ABC-3.B-2 (the top of its stack; beneath it: change/ABC-3.B-1)');
+  // The step builds both, ending on the top; its end pushes both, the bottom first (so the top's own commit is the one
+  // GitLab then lacks).
+  const bottom = commit(repo, 'one.txt', 'one\n');
+  git(repo, 'checkout', '-q', '-b', 'change/ABC-3.B-2');
+  const top = commit(repo, 'two.txt', 'two\n');
+  const end = await s.result('workstation:release', 'p', ID, '--completed', 'Generate Solution');
+  assert.equal(end.code, 0, end.err);
+  assert.deepEqual(JSON.parse(end.out).pushed, [{ repository: 'harness', branch: 'change/ABC-3.B-1', commits: 1 }, { repository: 'harness', branch: 'change/ABC-3.B-2', commits: 1 }]);
+  assert.equal(remote(s.origins.harness, 'refs/heads/change/ABC-3.B-1'), bottom);
+  assert.equal(remote(s.origins.harness, 'refs/heads/change/ABC-3.B-2'), top);
+
+  // The next step (a test, say) starts on the top, with both merge requests' code — whatever the plan's order.
+  plan(s, 'B', [{ ...two, status: 'Open' }, { ...one, status: 'Open' }]);
+  const next = await s.result('workstation:claim', 'p', 'ABC-3', 'B');
+  assert.equal(next.code, 0, next.err);
+  assert.equal(head(repo), 'change/ABC-3.B-2');
+  assert.equal(git(repo, 'rev-parse', 'HEAD'), top);
+  assert.ok(existsSync(join(repo, 'one.txt')) && existsSync(join(repo, 'two.txt')), 'both merge requests\' code there');
+  // A step that changes the bottom only: its end pushes the bottom; nothing set aside.
+  git(repo, 'checkout', '-q', 'change/ABC-3.B-1');
+  const fix = commit(repo, 'fix.txt', 'fix\n');
+  const done = await s.result('workstation:release', 'p', ID, '--completed', 'Generate Solution');
+  assert.equal(done.code, 0, done.err);
+  const out = JSON.parse(done.out);
+  assert.deepEqual(out.pushed, [{ repository: 'harness', branch: 'change/ABC-3.B-1', commits: 1 }]);
+  assert.deepEqual(out['set-aside'], []);
+  assert.equal(remote(s.origins.harness, 'refs/heads/change/ABC-3.B-1'), fix);
+
+  // Its bottom merged: the top alone, as a single merge request is.
+  plan(s, 'B', [{ ...one, status: 'Merged' }, { ...two, status: 'Open' }]);
+  const last = await s.result('workstation:claim', 'p', 'ABC-3', 'B');
+  assert.equal(last.code, 0, last.err);
+  assert.equal(head(repo), 'change/ABC-3.B-2');
+  assert.equal(git(repo, 'config', 'harness.ticket-branch'), 'change/ABC-3.B-2');
+  assert.equal((await s.result('workstation:release', 'p', ID)).code, 0);
+});
+
+test('vm:step-start: a stack of merge requests in one repository puts the VM\'s checkout on its top; a repository the plan has nothing in stays on master', async () => {
+  const l = lima();
+  l.v.instance('abc-3-a', 'Running');
+  l.mount();
+  const own = l.vmFile('repos', 'harness'), ref = l.vmFile('repos', 'example-corpus');
+  // The stack, on GitLab already: change/ABC-3-2 based on change/ABC-3-1.
+  const work = l.origins.harness.work;
+  git(work, 'checkout', '-q', '-b', 'change/ABC-3-1');
+  commit(work, 'one.txt', 'one\n');
+  git(work, 'checkout', '-q', '-b', 'change/ABC-3-2');
+  const top = commit(work, 'two.txt', 'two\n');
+  git(work, 'checkout', '-q', 'main');
+  edit(l.f.dir + '/projects/p/sprints/sprint-10/sprint.json', sp => {
+    Object.assign(sp.features[0].variations[0], { vm: { name: 'abc-3-a', ip: '192.168.64.9', 'created-at': '2026-10-19T00:00:00Z' }, 'merge-request': [
+      { id: 1, repository: 'https://github.com/o/harness', branch: 'change/ABC-3-1', base: 'main', status: 'Open', 'depends-on': [] },
+      { id: 2, repository: 'https://github.com/o/harness', branch: 'change/ABC-3-2', base: 'change/ABC-3-1', status: 'Open', 'depends-on': [1] },
+    ] });
+  });
+  await l.cli('vm:step-start', 'p', 'ABC-3', 'A');
+  assert.equal(head(own), 'change/ABC-3-2', 'the top of the stack, not its bottom');
+  assert.equal(git(own, 'rev-parse', 'HEAD'), top);
+  assert.equal(git(ref, 'rev-parse', 'HEAD'), git(l.origins['example-corpus'].work, 'rev-parse', 'HEAD'), 'the other at master\'s latest');
+});

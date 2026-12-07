@@ -19,7 +19,8 @@
 #   wsv_pull_images <project> <id> <boot-id>        # images.txt pulled there, Artifact Registry first, zot the fallback (ASS-472)
 #   wsv_release <command> <project> <id> [<why>]       # the holder's step ended: its trees committed or cleaned, pushed, its
 #                                               # containers, credentials and token removed, the workstation freed; prints a summary
-#   wsv_specs <command> <project> <key> <variation>    # a "<name>:<branch>:<base>:<url>" line per repository (step-trees.sh)
+#   wsv_specs <command> <project> <key> <variation>    # a "<name>:<branch>[~<branch>…]:<base>:<url>" line per repository (step-trees.sh;
+#                                               # a stack of merge requests' branches top first)
 #   wsv_trees <command> <machine> start <project> <key> <variation>   # step-trees.sh (git-hooks.sh before it) run there;
 #   wsv_trees <command> <machine> end <project> <key> <variation> <completed|incomplete> [<message>]   # prints a summary
 #                                               # (ASS-480: its "set-aside", [{ repository, branch, ref, commits, why }],
@@ -282,11 +283,24 @@ wsv_specs() {
   # needs no branch, and pushes nothing then — ASS-478: only its own planned branches are pushed; what it committed
   # stays on its local branch, never pruned while it has work master lacks).
   plan="$("$agent" ticket:merge-request-plan "$project" "$key" "$variation" 2>/dev/null 7>&-)" || { echo "$command: could not read $key $variation's merge-request plan; its repositories are taken as planning nothing" >&2; plan='[]'; }
-  # Its branch in each repository: the plan's entry there not Merged or Closed (an entry naming no repository —
-  # an id-less one ticket:sync found on the forge, ASS-321 — is in none, and is passed over).
-  jq -r --argjson plan "$plan" '.repositories[]?.url as $url
-    | (first($plan[] | select(.repository != null and .repository == $url and ((.status // "") | IN("Merged", "Closed") | not) and (.branch // "") != "")) // {}) as $m
-    | "\($url | sub("\\.git$"; "") | split("/") | last):\($m.branch // ""):\($m.base // ""):\($url)"' "$projects/$project/project.json"
+  # Its branches in each repository: the plan's entries there not Merged or Closed (an entry naming no repository —
+  # an id-less one ticket:sync found on the forge, ASS-321 — is in none, and is passed over). Merge requests stacked
+  # in one repository (one depending on another there, or based on its branch) are one stack: its branches given top
+  # first, joined by "~" (never in a git branch name), the base its bottom's. The top holds the whole stack's change,
+  # so every step starts there (a test of the variation's change sees all of it, not the bottom's part only); one with
+  # nothing stacked on it is given alone, as before. Not stacked: the first entry's stack, the others left to the
+  # step's agent.
+  jq -r --argjson plan "$plan" '
+    def on($a; $b): ($a.id != null and any(($b["depends-on"] // [])[]; . == $a.id)) or (($b.base // "") == $a.branch);
+    def seen($c): . as $e | any($c[]; .branch == $e.branch);
+    def down($open; $c): (first($open[] | select(seen($c) | not) | select(on(.; $c[-1]))) // null) as $n
+      | if $n == null then $c else down($open; $c + [$n]) end;
+    def up($open; $c): (first($open[] | select(seen($c) | not) | select(on($c[-1]; .))) // null) as $n
+      | if $n == null then $c else up($open; $c + [$n]) end;
+    .repositories[]?.url as $url
+    | [$plan[] | select(.repository != null and .repository == $url and ((.status // "") | IN("Merged", "Closed") | not) and (.branch // "") != "")] as $open
+    | (if ($open | length) == 0 then [] else up($open; [down($open; [$open[0]])[-1]]) end) as $stack
+    | "\($url | sub("\\.git$"; "") | split("/") | last):\([$stack[].branch] | reverse | join("~")):\($stack[0].base // ""):\($url)"' "$projects/$project/project.json"
 }
 
 wsv_trees() {
