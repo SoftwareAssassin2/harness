@@ -126,6 +126,12 @@
 # harness's SSH user) and is not one of the session's own ancestors (the
 # session it runs in) — nothing else — printing each one's pid, port and
 # start time. connect logs each and retries once.
+# A GCP workstation has no ss and no sudo without a password, and an sshd
+# session's process is not dumpable (its /proc/<pid>/fd is root's): there
+# ws_clear_remote reads /proc/net/tcp instead (ws_clear_proc), and a forward
+# port held by a socket of the user's whose process it cannot read is freed
+# by ending the user's sshd sessions without a terminal (not its own), oldest
+# first, one at a time, until the port is free.
 here_ws="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 source "$here_ws/json-file.bash"
 source "$here_ws/dev-environments.bash"
@@ -306,15 +312,45 @@ ws_session() {
 # ws_clear_remote <port…> — ASS-501: run on the machine (bash -c, through ws_session): ends this user's sshd sessions
 # listening on 127.0.0.1 at one of <port…>, never this session's own, another user's or anything else; prints
 # "ended\t<pid>\t<port>\t<start time>" for each, "note\t<text>" for what workstation_clear_stale passes on to stderr.
+# The listening sockets and their processes come from sudo -n ss -Hltnp when that works; without it (no ss on the
+# machine, or no sudo without a password — a GCP workstation has neither) from /proc (ws_clear_proc), and only
+# when there is no /proc/net/tcp from ss without sudo, as before. The helpers below run on the machine with it
+# (workstation_clear_stale sends them all), sharing its locals me, ancestors and ended.
 ws_clear_remote() {
-  local me ancestors=" " ended=" " p listing local_ users port name pid started i
+  local me ancestors=" " ended=" " p listing proc="${HARNESS_WS_PROC:-/proc}"
   me="$(id -u)"
   p=$$
   while [[ "$p" =~ ^[0-9]+$ && "$p" -gt 1 ]]; do ancestors+="$p "; p="$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ')"; done
-  if ! listing="$(sudo -n ss -Hltnp 2>/dev/null)"; then
-    printf 'note\t%s\n' "sudo -n ss failed: listed without sudo, which shows no sshd session's pid"
-    listing="$(ss -Hltnp)" || return 1
+  if listing="$(sudo -n ss -Hltnp 2>/dev/null)"; then ws_clear_ss "$listing" "$@"; return; fi
+  if [[ -r "$proc/net/tcp" ]]; then
+    printf 'note\t%s\n' "sudo -n ss failed (no ss, or no sudo without a password): read $proc/net/tcp and each process's fds instead"
+    ws_clear_proc "$proc" "$@"
+    return
   fi
+  printf 'note\t%s\n' "sudo -n ss failed: listed without sudo, which shows no sshd session's pid"
+  listing="$(ss -Hltnp)" || return 1
+  ws_clear_ss "$listing" "$@"
+}
+
+# ws_clear_end <pid> [<port>] — ws_clear_remote's: <pid> ended (SIGTERM, as the user, never sudo) and waited for (up
+# to 5 seconds, so the retry finds the port free; a zombie holds no socket), then, given <port>,
+# "ended\t<pid>\t<port>\t<start time>" printed; without it the start time is left in ws_clear_started.
+ws_clear_end() {
+  local pid="$1" i
+  ws_clear_started="$(ps -o lstart= -p "$pid" 2>/dev/null | sed 's/^ *//; s/ *$//')"
+  kill -TERM "$pid" 2>/dev/null || return 1
+  ended+="$pid "
+  for ((i = 0; i < 50; i++)); do
+    kill -0 "$pid" 2>/dev/null && [[ "$(ps -o stat= -p "$pid" 2>/dev/null)" != *Z* ]] || break
+    sleep 0.1
+  done
+  [[ $# -lt 2 ]] || printf 'ended\t%s\t%s\t%s\n' "$pid" "$2" "${ws_clear_started:-unknown}"
+}
+
+# ws_clear_ss <listing> <port…> — ws_clear_remote's, from ss -Hltnp's <listing>: each sshd (sshd or sshd-session)
+# listening on 127.0.0.1 at one of <port…>, of this user and not one of this session's ancestors, ended.
+ws_clear_ss() {
+  local listing="$1" local_ users port name pid; shift
   while read -r _ _ _ local_ _ users; do
     [[ "${local_%:*}" == 127.0.0.1 ]] || continue
     port="${local_##*:}"
@@ -323,17 +359,108 @@ ws_clear_remote() {
       [[ "$name" == sshd || "$name" == sshd-session ]] || continue
       [[ "$ancestors" != *" $pid "* && "$ended" != *" $pid "* ]] || continue
       [[ "$(ps -o uid= -p "$pid" 2>/dev/null | tr -d ' ')" == "$me" ]] || continue
-      started="$(ps -o lstart= -p "$pid" 2>/dev/null | sed 's/^ *//; s/ *$//')"
-      kill -TERM "$pid" 2>/dev/null || continue
-      ended+="$pid "
-      # Waited for (up to 5 seconds), so the retry finds the port free; a zombie holds no socket.
-      for ((i = 0; i < 50; i++)); do
-        kill -0 "$pid" 2>/dev/null && [[ "$(ps -o stat= -p "$pid" 2>/dev/null)" != *Z* ]] || break
-        sleep 0.1
-      done
-      printf 'ended\t%s\t%s\t%s\n' "$pid" "$port" "${started:-unknown}"
+      ws_clear_end "$pid" "$port" || continue
     done < <(grep -oE '\("[^"]*",pid=[0-9]+' <<< "$users" | sed -E 's/^\("([^"]*)",pid=/\1 /')
   done <<< "$listing"
+}
+
+# ws_clear_held <proc> <port…> — ws_clear_proc's: "<port> <inode> <uid>" for each TCP socket listening (state 0A) on
+# 127.0.0.1 (in tcp6 too, as ::ffff:127.0.0.1) at one of <port…>, read from <proc>/net/tcp and tcp6 (hex ports).
+ws_clear_held() {
+  local proc="$1" f local_ st uid inode addr port; shift
+  for f in "$proc/net/tcp" "$proc/net/tcp6"; do
+    [[ -r "$f" ]] || continue
+    { read -r _ || true
+      while read -r _ local_ _ st _ _ _ uid _ inode _; do
+        [[ "$st" == 0A ]] || continue
+        addr="${local_%:*}"
+        [[ "$addr" == 0100007F || "$addr" == 0000000000000000FFFF00000100007F ]] || continue
+        [[ "${local_##*:}" =~ ^[0-9A-Fa-f]+$ ]] || continue
+        port=$((16#${local_##*:}))
+        [[ " $* " == *" $port "* ]] || continue
+        echo "$port $inode $uid"
+      done; } < "$f"
+  done
+}
+
+# ws_clear_ours <proc> <port…> — ws_clear_proc's: those of <port…> a socket of this user's still listens on, sorted.
+ws_clear_ours() {
+  local port _i uid
+  ws_clear_held "$@" | while read -r port _i uid; do [[ "$uid" != "$me" ]] || echo "$port"; done | sort -un | tr '\n' ' '
+}
+
+# ws_clear_proc <proc> <port…> — ws_clear_remote's without ss: the forward ports listening on 127.0.0.1, from
+# <proc>/net/tcp, and each socket's process through the <proc>/<pid>/fd links (socket:[<inode>]) of the user's own
+# processes it can read: that process ended when it is an sshd of this user's and not one of this session's
+# ancestors. An sshd session's process is not dumpable, so its fd folder is root's, and a socket of this user's
+# whose process it cannot read is one of this user's sshd sessions it cannot read: of those, the ones without a
+# terminal (sshd: <user>@notty, as a master's is) that are not this session's ancestors are ended one at a time,
+# oldest first, until none of those ports is held — each printed with the ports its end freed ("-": none). Another
+# user's sockets, and processes that are not sshd, are left alone and noted.
+ws_clear_proc() {
+  local proc="$1" held d pid uid key line name fds inode port owners=" " unknown="" candidates="" before after freed i
+  local -a fields
+  shift
+  held="$(ws_clear_held "$proc" "$@")"
+  [[ -n "$held" ]] || { printf 'note\t%s\n' "none of the forwarded ports ($*) is listening on 127.0.0.1"; return 0; }
+  while read -r port inode uid; do
+    [[ "$uid" == "$me" ]] || printf 'note\t%s\n' "port $port is held by uid $uid, not this user ($me): left alone"
+  done <<< "$held"
+  # The user's own processes: the sockets of those it can read (inode:pid in owners); the sshd sessions without a
+  # terminal among those it cannot read, with their start times (<proc>/<pid>/stat's 22nd field), as candidates.
+  for d in "$proc"/[0-9]*; do
+    pid="${d##*/}"
+    [[ "$pid" =~ ^[0-9]+$ ]] || continue
+    uid=""
+    while read -r key line; do [[ "$key" != Uid: ]] || { read -r uid _ <<< "$line"; break; }; done < "$d/status" 2>/dev/null
+    [[ "$uid" == "$me" ]] || continue
+    if fds="$(ls -l "$d/fd/" 2>/dev/null)"; then
+      for inode in $(grep -oE 'socket:\[[0-9]+\]' <<< "$fds" | tr -dc '0-9\n'); do owners+="$inode:$pid "; done
+      continue
+    fi
+    name="$(cat "$d/comm" 2>/dev/null)"
+    [[ "$name" == sshd || "$name" == sshd-session ]] || continue
+    [[ "$(tr '\0' ' ' < "$d/cmdline" 2>/dev/null)" == *@notty* ]] || continue
+    [[ "$ancestors" != *" $pid "* ]] || continue
+    line="$(cat "$d/stat" 2>/dev/null)"
+    read -ra fields <<< "${line##*) }"
+    candidates+="${fields[19]:-0} $pid"$'\n'
+  done
+  while read -r port inode uid; do
+    [[ "$uid" == "$me" ]] || continue
+    pid="${owners##* "$inode":}"
+    if [[ "$owners" != *" $inode:"* ]]; then unknown+="$port "; continue; fi
+    pid="${pid%% *}"
+    name="$(cat "$proc/$pid/comm" 2>/dev/null)"
+    if [[ "$name" != sshd && "$name" != sshd-session ]]; then
+      printf 'note\t%s\n' "port $port is held by pid $pid (${name:-unknown}), not an sshd: left alone"; continue
+    fi
+    [[ "$ancestors" != *" $pid "* && "$ended" != *" $pid "* ]] || continue
+    ws_clear_end "$pid" "$port" || true
+  done <<< "$held"
+  [[ -n "$unknown" ]] || return 0
+  # shellcheck disable=SC2086 # the ports, a word each
+  set -- $unknown
+  if [[ -z "$candidates" ]]; then
+    printf 'note\t%s\n' "port(s) $* held by this user's process it cannot read, but no sshd session of its without a terminal to end"
+    return 0
+  fi
+  printf 'note\t%s\n' "port(s) $* held by this user's process it cannot read (an sshd session is not dumpable: only root sees its sockets): ending its sshd sessions without a terminal, oldest first, until those ports are free"
+  while read -r _ pid; do
+    [[ -n "$pid" && "$ended" != *" $pid "* ]] || continue
+    before="$(ws_clear_ours "$proc" "$@")"
+    [[ -n "$before" ]] || break
+    ws_clear_end "$pid" || continue
+    # The socket closes as its process ends; given a second to leave net/tcp.
+    for ((i = 0; i < 10; i++)); do
+      after="$(ws_clear_ours "$proc" "$@")"
+      [[ "$after" == "$before" ]] || break
+      sleep 0.1
+    done
+    freed=""
+    for port in $before; do [[ " $after " == *" $port "* ]] || freed+="${freed:+,}$port"; done
+    printf 'ended\t%s\t%s\t%s\n' "$pid" "${freed:--}" "${ws_clear_started:-unknown}"
+  done < <(sort -n <<< "$candidates")
 }
 
 workstation_clear_stale() {
@@ -342,7 +469,7 @@ workstation_clear_stale() {
   err="$(mktemp)"
   # Bounded, and without the locks' descriptors (8, 9), as workstation_reachable's probe.
   out="$(ws_timeout "${WORKSTATION_CONNECT_TIMEOUT:-60}" bash -c "source '$here_ws/workstation.bash' && ws_session \"\$@\"" _ \
-    "$settings" bash -c "$(declare -f ws_clear_remote)"$'\n''ws_clear_remote "$@"' _ "$@" </dev/null 2>"$err" 8>&- 9>&-)" \
+    "$settings" bash -c "$(declare -f ws_clear_remote ws_clear_end ws_clear_ss ws_clear_held ws_clear_ours ws_clear_proc)"$'\n''ws_clear_remote "$@"' _ "$@" </dev/null 2>"$err" 8>&- 9>&-)" \
     || { cat "$err" >&2; rm -f "$err"; return 1; }
   rm -f "$err"
   grep $'^note\t' <<< "$out" | cut -f 2- >&2 || true
