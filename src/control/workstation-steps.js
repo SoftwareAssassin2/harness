@@ -241,38 +241,84 @@ function whyNot(settings, entries) {
   return { why: why.join('; '), busy, transient };
 }
 
+// VM_STEP_CONCURRENCY — how many leases one pass tends at once (tendSteps) unless harness.json's `vm-step-concurrency`
+// says otherwise: a step's end and the next one's start in a VM (vm:step-end, vm:step-start) take about 40 seconds
+// each in a project of many repositories, and one lease at a time every variation's step waited behind every other's
+// (live, 2026-12-07: ~55 of 60 minutes in that queue with six VMs, the agents idle meanwhile).
+export const VM_STEP_CONCURRENCY = 4;
+export const stepConcurrency = state => {
+  const n = Number(state?.harness?.['vm-step-concurrency']);
+  return Number.isInteger(n) && n >= 1 ? n : VM_STEP_CONCURRENCY;
+};
+
+// serially() — a function running what it is given one at a time, in the order given, whatever each one's outcome.
+function serially() {
+  let last = Promise.resolve();
+  return fn => {
+    const run = last.then(fn, fn);
+    last = run.catch(() => {});
+    return run;
+  };
+}
+
+// pool(items, limit, fn) — fn(item) for each item, at most `limit` at once; settles once every call started has (none
+// left running beside the next pass), then throws the first error, if any (no item is started after one).
+async function pool(items, limit, fn) {
+  let next = 0, failed = null;
+  const worker = async () => {
+    while (!failed && next < items.length) {
+      const item = items[next++];
+      try { await fn(item); } catch (error) { failed ??= { error }; }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.max(1, Math.min(limit, items.length)) }, worker));
+  if (failed) throw failed.error;
+}
+
 // tendSteps(ctx, project, settings, dir, health) — one pass over the project's leases and holders (see the module
 // comment), in its workstation job; `health(t, v, why)` writes a waiting variation's Health and returns.
+// Each lease is tended in turn on its own (tendLease) — its step's end before its next claim or VM readied, as ever —
+// and different variations' leases at once, up to stepConcurrency: each works on its own VM. What touches the
+// project's workstations — a claim, which chooses among them (two at once could pick the same), and a release — runs
+// one at a time, in the leases' order; so does vm:create (vm.bash's project VM lock, the disk and memory checks before a
+// clone). The leases the pass starts with are tended; one asked for meanwhile (stepWaits) waits for the next pass.
 export async function tendSteps(ctx, project, settings, dir, health) {
   const state = ctx.load(), now = ctx.now().getTime();
   const fresh = state.projects.find(p => p.id === project.id) ?? project;
   const leases = leasesOf(ctx), waiting = [];
   resume(ctx, fresh, dir, leases);
-  for (const [k, l] of leases) {
-    if (l.project !== project.id) continue;
-    const t = fresh.tickets?.find(x => same(x.key, l.key)), v = t?.variations?.find(x => x.name === l.variation && !x['is-deleted']);
-    const who = `${l.key} ${l.variation}`;
-    if (inUse(ctx, state, l)) { l.used = true; continue; }
-    if (now < l.until) { if (l.why && v) waiting.push([t, v, l.why, l.whyKind]); continue; }
-    const ended = !v || l.used || l.want !== l.visit || now - (l.wantedAt ?? 0) > CLAIM_GRACE;
-    if (l.state === 'held' || l.state === 'vm') {
-      if (!ended) continue;
-      const was = l.state;
-      l.state = 'releasing';   // no step goes on it meanwhile (stepWaits)
-      const done = await end(ctx, fresh, dir, l, who, t, v, was);
-      if (done === LOST) { leases.delete(k); continue; }   // ASS-480 AC2: its VM gone, its end dropped
-      if (!done) { l.state = was; continue; }
-      if (v && l.want != null && l.want !== l.visit && now - (l.wantedAt ?? 0) <= CLAIM_GRACE) Object.assign(l, { state: 'wanted', visit: null, ws: null, used: false });
-      else { leases.delete(k); continue; }
-    }
-    if (!v || now - (l.wantedAt ?? 0) > CLAIM_GRACE) { leases.delete(k); continue; }   // nothing asks for it any more
-    if (l.state === 'wanted') await claim(ctx, state, fresh, settings, dir, l, who, t, v);
-    if (l.state === 'vm-wanted') await readyVm(ctx, fresh, dir, l, who, v);
-    if ((l.state === 'wanted' || l.state === 'vm-wanted') && l.why) waiting.push([t, v, l.why, l.whyKind]);
-  }
+  const locks = { workstation: serially(), create: serially() };
+  const mine = [...leases].filter(([, l]) => l.project === project.id);
+  await pool(mine, stepConcurrency(state), ([k, l]) => tendLease(ctx, state, fresh, settings, dir, { leases, k, l, now, waiting, locks }));
   await releaseStale(ctx, project, settings, dir, state);
   for (const [t, v, why, kind] of waiting) await health(t, v, why, kind);
   return new Set(waiting.map(([t, v]) => `${t.key} ${v.name}`));
+}
+
+// tendLease(…) — one lease's turn in a pass (tendSteps): its step ended once nothing uses its machine; then, while
+// another step of the variation asks, a machine claimed or its VM readied for it; `waiting` given its Health's why.
+async function tendLease(ctx, state, fresh, settings, dir, { leases, k, l, now, waiting, locks }) {
+  const drop = () => { if (leases.get(k) === l) leases.delete(k); };
+  const t = fresh.tickets?.find(x => same(x.key, l.key)), v = t?.variations?.find(x => x.name === l.variation && !x['is-deleted']);
+  const who = `${l.key} ${l.variation}`;
+  if (inUse(ctx, state, l)) { l.used = true; return; }
+  if (now < l.until) { if (l.why && v) waiting.push([t, v, l.why, l.whyKind]); return; }
+  const ended = !v || l.used || l.want !== l.visit || now - (l.wantedAt ?? 0) > CLAIM_GRACE;
+  if (l.state === 'held' || l.state === 'vm') {
+    if (!ended) return;
+    const was = l.state;
+    l.state = 'releasing';   // no step goes on it meanwhile (stepWaits)
+    const ending = () => end(ctx, fresh, dir, l, who, t, v, was);
+    const done = await (was === 'held' ? locks.workstation(ending) : ending());
+    if (done === LOST) { drop(); return; }   // ASS-480 AC2: its VM gone, its end dropped
+    if (!done) { l.state = was; return; }
+    if (v && l.want != null && l.want !== l.visit && now - (l.wantedAt ?? 0) <= CLAIM_GRACE) Object.assign(l, { state: 'wanted', visit: null, ws: null, used: false });
+    else { drop(); return; }
+  }
+  if (!v || now - (l.wantedAt ?? 0) > CLAIM_GRACE) { drop(); return; }   // nothing asks for it any more
+  if (l.state === 'wanted') await locks.workstation(() => claim(ctx, state, fresh, settings, dir, l, who, t, v));
+  if (l.state === 'vm-wanted') await readyVm(ctx, fresh, dir, l, who, v, locks.create);
+  if ((l.state === 'wanted' || l.state === 'vm-wanted') && l.why) waiting.push([t, v, l.why, l.whyKind]);
 }
 
 // resume(ctx, project, dir, leases) — ASS-480: each pending VM step end recorded in step-ends.json (step-ends.js; the
@@ -343,13 +389,14 @@ function missingWhy(message, id, wait) {
 
 // readyVm(…) — vm+workstation: the step's VM (a VM-seat holder's, or a planning step's, ASS-469), made when the variation has none, up, its repositories moved to the variation's branches.
 // ASS-480: its Health then says it waits for its VM (whyKind 'vm', AC5); once the step goes on there its end is recorded as pending on that VM.
-async function readyVm(ctx, project, dir, l, who, v) {
+// `creating` runs its vm:create one at a time with the pass's others (tendSteps).
+async function readyVm(ctx, project, dir, l, who, v, creating = fn => fn()) {
   l.whyKind = 'vm';
   try {
     if (!v.vm?.name || (v.vm.kind ?? 'lima') !== 'lima') {
       l.why = 'it is being made for its step';
       ctx.log(PHASE, `${who}: has no VM: making one for its step (vm:create --vm)`);
-      await ctx.cli(['vm:create', project.id, l.key, v.name, '--vm']);
+      await creating(() => ctx.cli(['vm:create', project.id, l.key, v.name, '--vm']));
       return;
     }
     if (!ctx.memory.vmsUp?.has(v.vm.name)) { l.why = `${v.vm.name} is starting`; return; }

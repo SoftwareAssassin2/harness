@@ -2117,7 +2117,11 @@ folder per variation.
   `vm:step-end [--completed <step>]` commits, pushes and cleans them the same
   way, so a variation
   moves between its VM and the workstation from step to step without losing
-  work.
+  work. Each of those takes about 40 seconds in a project of many
+  repositories, so control's pass ends and starts different variations'
+  steps at once, up to harness.json's `vm-step-concurrency` (4) of them, each
+  variation's own in order (its step's end before its next one's start).
+  Workstation claims and releases, and `vm:create`, still run one at a time.
 - **Connections (AC5).** Control's phase keeps a workstation connected
   while a step runs on it, wants it, or a holder is to be ended — and, since
   ASS-469, while its seat is used (below); with no seat-holder and nobody
