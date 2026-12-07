@@ -153,6 +153,17 @@ strays() {
 STRAY="not this ticket variation's branch, and parted from GitLab's, which moved on: a push would be rejected"
 mkdir -p "$R/repos"
 
+# Each repository there is fetched first, STEP_TREES_FETCH_JOBS (8) at once: a fetch is a round trip to GitLab, and one
+# after another, for a project of a few dozen repositories, they were most of a step's start or end (about 40 seconds
+# each, live). Nothing else is done to a repository here; the loop below works through them in turn as before, each
+# one fetched by then (one whose fetch here failed fetched there again, as before, its failure said).
+prefetched="$(mktemp -d)"
+trap 'rm -rf "$prefetched"' EXIT
+for spec in "$@"; do
+  IFS=: read -r name _ <<< "$spec"
+  [ -n "$name" ] && [ -d "$R/repos/$name/.git" ] && printf '%s\0' "$name"
+done | xargs -0 -r -n1 -P "${STEP_TREES_FETCH_JOBS:-8}" sh -c 'cd "$1/repos/$3" && git fetch -q --prune origin >/dev/null 2>&1 && : > "$2/$3"' _ "$R" "$prefetched" || true
+
 for spec in "$@"; do
   IFS=: read -r name branches base url <<< "$spec"
   stack=(); [ -z "$branches" ] || IFS='~' read -r -a stack <<< "$branches"
@@ -165,7 +176,7 @@ for spec in "$@"; do
   fi
   cd "$d" || { unclean "no checkout"; continue; }
   fetched=yes
-  err="$(git fetch -q --prune origin 2>&1)" || err="$(git fetch -q --prune origin 2>&1)" || { fetched=""; say "could not fetch: $(oneline <<< "$err")"; }
+  [ -e "$prefetched/$name" ] || err="$(git fetch -q --prune origin 2>&1)" || err="$(git fetch -q --prune origin 2>&1)" || { fetched=""; say "could not fetch: $(oneline <<< "$err")"; }
   default="$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null)"
   [ -n "$default" ] || { git remote set-head origin -a >/dev/null 2>&1; default="$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null)"; }
   default="${default:-origin/master}"; default="${default#origin/}"

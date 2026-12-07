@@ -2122,6 +2122,9 @@ folder per variation.
   steps at once, up to harness.json's `vm-step-concurrency` (4) of them, each
   variation's own in order (its step's end before its next one's start).
   Workstation claims and releases, and `vm:create`, still run one at a time.
+  Within one start or end, `step-trees.sh` fetches the repositories 8 at a
+  time (`STEP_TREES_FETCH_JOBS`) before working through them in turn; one
+  whose fetch failed there is fetched again in its turn, as before.
 - **Connections (AC5).** Control's phase keeps a workstation connected
   while a step runs on it, wants it, or a holder is to be ended — and, since
   ASS-469, while its seat is used (below); with no seat-holder and nobody
