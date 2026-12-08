@@ -340,7 +340,7 @@
             "id": "check-on-master",
             "sequence": 7,
             "name": "Check on the Latest Master",
-            "description": "The operator's decision box (ASS-163): is the failure a problem on the latest master? The project's master CI for the job Troubleshoot named, asked read-only on the host (project:check-on-master: glab, gh). Failed there (exit 0): a blocking bug in the project's ticket system, with that evidence, waited on. Passed (exit 3): not master's — nothing raised; a failure in the ticket's own branch goes back to Generate Solution (ASS-384, own-branch-or-obstacle), else our environment or access: the plan grows by the obstacle's fix. No master evidence (exit 4: no such job, forge unreachable, nothing named) is not proven: no bug; a failure shown to be in the ticket's own branch goes back to Generate Solution (own-branch-or-human), else Blocked for Human asking the operator; Have AI Try Again repeats the check. On the harness project (exit 2) not checked: raised as before. ASS-418: a forge read on the host, so its VM is stopped here (started again, by the lifecycle, at the next step that needs it). ASS-492: with nothing named (no failing repository or job) there is nothing to check: exit 4, its feedback saying Troubleshoot named no failing check and giving the run's ({run}) summary, root cause, Classify's reasoning and any missing change, never a blank job or repository",
+            "description": "The operator's decision box (ASS-163): is the failure a problem on the latest master? The project's master CI for the job Troubleshoot named, asked read-only on the host (project:check-on-master: glab, gh). Failed there (exit 0): a blocking bug in the project's ticket system, with that evidence, waited on. Passed (exit 3): not master's — nothing raised; a failure in the ticket's own branch goes back to Generate Solution (ASS-384, own-branch-or-obstacle), else our environment or access: the plan grows by the obstacle's fix. No master evidence (exit 4: no such job, forge unreachable, nothing named) is not proven: no bug; a failure shown to be in the ticket's own branch goes back to Generate Solution (own-branch-or-human), else Blocked for Human asking the operator; Have AI Try Again repeats the check. On the harness project (exit 2) not checked: raised as before. ASS-418: a forge read on the host, so its VM is stopped here (started again, by the lifecycle, at the next step that needs it). ASS-492: with nothing named (no failing repository or job) there is nothing to check: exit 4, its feedback saying Troubleshoot named no failing check and giving the run's ({run}) summary, root cause, Classify's reasoning and any missing change, never a blank job or repository. Own branch (exit 5): Classify put the cause in the ticket's own branch (own-branch true), which is never a master bug — master is not asked, nothing raised, and the ticket goes to the own-branch fix (own-branch-or-human), its feedback for the operator only when that cannot show the failing file to be the ticket's own",
             "vm": "stopped",
             "record-script-output": true,
             "action": {
@@ -369,6 +369,12 @@
                 {
                     "condition": {
                         "exit-code": 4
+                    },
+                    "move-to-state": "own-branch-or-human"
+                },
+                {
+                    "condition": {
+                        "exit-code": 5
                     },
                     "move-to-state": "own-branch-or-human"
                 },

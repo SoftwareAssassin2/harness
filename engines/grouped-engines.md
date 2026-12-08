@@ -765,6 +765,19 @@ with check-on-master's feedback after no evidence. A failure on the latest
 master still raises the project bug, and an environment or harness issue
 never reaches the check.
 
+An own-branch cause is never a master bug. When Classify said `own-branch:
+true` and named a failing check, project:check-on-master asks no forge: it
+prints `on-master: not-checked` and exits 5, and the run goes straight to
+`own-branch-or-human` — a failure the ticket's own change causes is not
+expected on master, so a master pipeline that never ran the job must not hand
+it to the operator as "not proven". Its "Own-branch failure not shown"
+feedback reaches the operator only when `ticket:own-branch-fix` cannot show
+the failing file to be the ticket's. That check reads, besides the branch
+the VM's checkout is on (a step may leave it on master), each branch of the
+variation's merge requests in that repository still to merge, local and
+origin's (fetched first), from its merge base with its own base; and, when
+the VM shows none of them, the open merge request's diff on its forge.
+
 A merged merge request is still the ticket's own code (ASS-423). Once the
 ticket's merge requests merge — QA puts a released ticket On Hold, say — the
 VM's checkout shows nothing of them, so when the failing file is not the

@@ -135,6 +135,30 @@ test('ASS-492 AC4: nothing named — the not-proven feedback prints no blank pla
   assert.deepEqual(forgeCalls(f), []);
 });
 
+test('an own-branch cause (Classify\'s own-branch: true) is never a master bug — not checked (exit 5), no forge asked, its feedback for the operator saying the own-branch fix could not show it; own-branch false, or no run, master asked as before', async () => {
+  const f = project();
+  const RUN = '99999999-9999-4999-8999-999999999999', OTHER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const found = { summary: 'the MR\'s pgTAP job fails on its own test script change', 'root-cause': 'the ticket\'s own edit to e2e/concurrency/run.sh', reasoning: 'project, own-branch true: its own edit',
+    'own-branch': true, 'failing-repository': GITLAB, 'failing-job': 'db-pgtap', 'failing-file': 'e2e/concurrency/run.sh' };
+  f.edit(['assignments.json'], a => { a['transient-state-engines'] = [...(a['transient-state-engines'] ?? []),
+    { id: RUN, project: 'p', 'state-engine': 'grouped-blocked', state: 'check-on-master', 'is-done': false, 'structured-output': found },
+    { id: OTHER, project: 'p', 'state-engine': 'grouped-blocked', state: 'check-on-master', 'is-done': false, 'structured-output': { ...found, 'own-branch': false } }]; });
+  const r = await f.check('p', GITLAB, 'db-pgtap', RUN);
+  assert.equal(r.code, 5, r.stderr);
+  assert.equal(r.out['on-master'], 'not-checked');
+  assert.match(r.out['master-evidence'], /own branch: a failure its own change causes is not expected on master/);
+  assert.equal(r.out['ai-feedback-short'], 'Own-branch failure not shown: no project bug raised');
+  assert.match(r.out['ai-feedback-long'], /^Blocked put the failure in this ticket's own branch, so the latest master was not checked and no project bug was raised, but the own-branch fix could not show e2e\/concurrency\/run\.sh to be one this ticket's branch or merge requests in https:\/\/gitlab\.com\/example\/identity add or change\.$/m);
+  assert.match(r.out['ai-feedback-long'], /^Classify: project, own-branch true: its own edit$/m);
+  assert.doesNotMatch(r.out['ai-feedback-long'], /Not proven on master|last 20/);
+  assert.match(r.stderr, /not checked: Classify put the cause in the ticket's own branch, never a master bug/);
+  assert.deepEqual(forgeCalls(f), [], 'master not asked');
+  // own-branch false, or no run: master asked as before.
+  pipelines(f, [PIPELINE(12)]);
+  jobs(f, 12, [JOB('db-pgtap', 'failed')]);
+  for (const extra of [[OTHER], []]) assert.equal((await f.check('p', GITLAB, 'db-pgtap', ...extra)).code, 0, `${extra}`);
+});
+
 test('on the harness project a project issue is the harness\'s own backlog: nothing checked (exit 2), no forge asked', async () => {
   const f = project();
   f.edit(['harness.json'], h => { h['harness-project'] = 'p'; });

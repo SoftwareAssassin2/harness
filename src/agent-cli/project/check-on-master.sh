@@ -28,6 +28,11 @@ set -euo pipefail
 #   <run-id> (optional; its structured-output in assignments.json),
 #   Troubleshoot's summary and root cause, Classify's reasoning and any
 #   missing change it named.
+# A block Classify put in the ticket's own branch (the run's own-branch:
+# true, <run-id> given) is never a master bug: a failure the ticket's own
+# change causes is not expected on master. Nothing is asked: not-checked,
+# exit 5, grouped-blocked going to the own-branch fix; its { ai-feedback-short,
+# ai-feedback-long } are for Blocked for Human when that fix cannot show it.
 # The job's result is the evidence; the assertion inside it is not matched.
 # A rerun on a fresh checkout of origin/master (AC1's fallback) is not made
 # here: it needs the ticket's VM and the project's test environment.
@@ -56,14 +61,20 @@ unknown() {
     "ai-feedback-long": "Blocked put the failure in the project'"'"'s code, but the latest master could not show it: \($e). Only a failure on the latest master is raised as a project bug. Check job \($j) on \($u)'"'"'s master: failing there, raise the bug in the project'"'"'s ticket system and have the ticket wait on it; passing, the cause is our environment or access: fix that, then mark the ticket Resolved (or Have AI Try Again to repeat the check)." }'
   echo "$command: $1" >&2; exit 4
 }
-# nothing_named — (ASS-492) unknown with nothing to check: the run's own finding said instead of blank placeholders.
-nothing_named() {
-  local e="Troubleshoot named no failing repository and CI job to check" found='{}'
+# run_output — the Blocked run <run-id>'s structured-output (assignments.json); {} with no run, or none found.
+run_output() {
+  local found='{}'
   if [[ -n "$run_id" && "$run_id" != - ]]; then
     found="$(jq -c --arg id "$run_id" 'first(.["transient-state-engines"] // [] | .[] | select(.id == $id) | .["structured-output"] // {}) // {}' \
       "${ASSIGNMENTS_FILE:-$here/../../../data/assignments.json}" 2>/dev/null)" || found='{}'
     [[ -n "$found" ]] || found='{}'
   fi
+  printf '%s' "$found"
+}
+# nothing_named — (ASS-492) unknown with nothing to check: the run's own finding said instead of blank placeholders.
+nothing_named() {
+  local e="Troubleshoot named no failing repository and CI job to check" found
+  found="$(run_output)"
   jq -nc --arg e "$e" --argjson f "$found" 'def said($x): ($x // "") | if type == "string" then gsub("^\\s+|\\s+$"; "") else tostring end;
     { "on-master": "unknown", "master-evidence": $e,
       "ai-feedback-short": "Not proven on master: Troubleshoot named no failing check",
@@ -78,6 +89,26 @@ nothing_named() {
   echo "$command: $e" >&2; exit 4
 }
 [[ -n "$url" && "$url" != - && -n "$job" && "$job" != - ]] || nothing_named
+
+# Classify put the cause in the ticket's own branch (the run's own-branch: true): a failure its own change causes is
+# never expected on master, so master is not asked and no project bug is raised — exit 5, which grouped-blocked sends
+# to the own-branch fix (Check for an Own-Branch Fix Before the Operator). Its feedback reaches the operator only when
+# that fix cannot show the failing file to be the ticket's own.
+found="$(run_output)"
+if [[ "$(jq -r '.["own-branch"] == true' <<< "$found")" == true ]]; then
+  jq -nc --arg u "$url" --arg j "$job" --argjson f "$found" 'def said($x): ($x // "") | if type == "string" then gsub("^\\s+|\\s+$"; "") else tostring end;
+    { "on-master": "not-checked",
+      "master-evidence": "Classify put the cause in this ticket'"'"'s own branch: a failure its own change causes is not expected on master, so it was not checked",
+      "ai-feedback-short": "Own-branch failure not shown: no project bug raised",
+      "ai-feedback-long": ([
+        "Blocked put the failure in this ticket'"'"'s own branch, so the latest master was not checked and no project bug was raised, but the own-branch fix could not show \(if said($f["failing-file"]) != "" then said($f["failing-file"]) else "the failing file" end) to be one this ticket'"'"'s branch or merge requests in \($u) add or change.",
+        (if said($f.summary) != "" then "Summary: \(said($f.summary))" else empty end),
+        (if said($f["root-cause"]) != "" then "Root cause: \(said($f["root-cause"]))" else empty end),
+        (if said($f.reasoning) != "" then "Classify: \(said($f.reasoning))" else empty end),
+        "Check job \($j) on this ticket'"'"'s merge request in \($u): its own change failing, move the ticket back to fix it (Build, or Release'"'"'s Address Merge Request Feedback); a bug on the project'"'"'s master, raise it and have the ticket wait on it; our environment or access, fix that and mark the ticket Resolved (or Have AI Try Again to repeat Blocked)."
+      ] | join("\n")) }'
+  echo "$command: not checked: Classify put the cause in the ticket's own branch, never a master bug (job $job on $url)" >&2; exit 5
+fi
 
 branch="$(jq -r --arg u "$url" 'def norm: ascii_downcase | sub("\\.git$"; "") | sub("/$"; "");
   first(.repositories[]? | select((.url // "" | norm) == ($u | norm)) | .["work-space"].branch // empty) // "master"' "$projects/$project/project.json")"

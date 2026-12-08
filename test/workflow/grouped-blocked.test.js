@@ -506,8 +506,8 @@ test('ASS-384 AC1: not on the latest master (passed there, or not proven) and in
     assert.deepEqual([step.action.type, step.action.command, step['record-script-output'], step.vm, step['run-location']],
       ['script', './agent.sh ticket:own-branch-fix {project} {work-item} {variation} {run}', true, 'running', undefined], id);
   }
-  assert.deepEqual([0, 3, 4, 1].map(code => nextState(stepOf(engines['grouped-blocked'], 'check-on-master'), engines['grouped-blocked'], { exitCode: code }, []).to),
-    ['create-fix-ticket', 'own-branch-or-obstacle', 'own-branch-or-human', 'blocked-for-human'], 'exit 1 (a failed check) as before');
+  assert.deepEqual([0, 3, 4, 5, 1].map(code => nextState(stepOf(engines['grouped-blocked'], 'check-on-master'), engines['grouped-blocked'], { exitCode: code }, []).to),
+    ['create-fix-ticket', 'own-branch-or-obstacle', 'own-branch-or-human', 'own-branch-or-human', 'blocked-for-human'], 'exit 5 (own branch, master not checked) to the own-branch fix; exit 1 (a failed check) as before');
   for (const [check, via] of [[NOT_ON_MASTER, 'own-branch-or-obstacle'], [UNKNOWN, 'own-branch-or-human']]) {
     const run = walk('grouped-blocked', ownBranch(check));
     assert.deepEqual(run.trail.slice(-4), ['classify', 'check-on-master', via, 'done'], via);
@@ -542,6 +542,30 @@ test('ASS-384 AC3/AC4: a failure on the latest master still raises a project bug
   // A command that fails is no own-branch fix either.
   assert.deepEqual(walk('grouped-blocked', { ...ownBranch(UNKNOWN), 'own-branch-or-human': { exitCode: 1 } }).trail.slice(-1), ['blocked-for-human']);
   assert.deepEqual(walk('grouped-blocked', { ...ownBranch(NOT_ON_MASTER), 'own-branch-or-obstacle': { exitCode: 1 } }).trail.slice(-7, -5), ['own-branch-or-obstacle', 'plan-obstacle-fix']);
+});
+
+// Classify project, own-branch true: check-on-master asks no forge (exit 5, not-checked) — an own-branch cause is never a
+// master bug — and the run goes to the own-branch fix, not to "not proven on master". Modelled on a block from a Release
+// loop (team-code-review → address-merge-request-feedback → ensure-auto-merge out of visits) over a merge request whose
+// CI kept failing on the ticket's own change to a test script.
+const OWN = { exitCode: 5, scriptOutput: { 'on-master': 'not-checked', 'master-evidence': 'Classify put the cause in this ticket\'s own branch: a failure its own change causes is not expected on master, so it was not checked',
+  'ai-feedback-short': 'Own-branch failure not shown: no project bug raised', 'ai-feedback-long': 'L' } };
+
+test('own branch, master not checked (check-on-master exit 5): the own-branch fix, never a project bug or "not proven on master" — shown, the ticket resumes at Build, its visit counts restarted, even blocked by a Release loop; not shown, Blocked for Human saying the own-branch failure was not shown', () => {
+  const run = walk('grouped-blocked', ownBranch(OWN));
+  assert.deepEqual(run.trail.slice(-4), ['classify', 'check-on-master', 'own-branch-or-human', 'done']);
+  assert.ok(!run.trail.includes('create-fix-ticket'), 'no project bug raised');
+  assert.equal(run.output['own-branch-fix'], true);
+  assert.equal(run.output['ai-feedback-short'], null, 'the not-shown feedback cleared, the ticket not the operator\'s');
+  assert.equal(clearCause({ subEngineState: run.end, structuredOutput: run.output })?.cause, 'own-branch-fix', 'the move restarts the visit counts');
+  const top = 'harness-development-grouped', facts = { subEngineDone: true, subEngineState: run.end, structuredOutput: run.output };
+  const loop = [{ 'from-state': 'build', 'to-state': 'test' }, { 'from-state': 'test', 'to-state': 'review' }, { 'from-state': 'review', 'to-state': 'release' },
+    ...Array.from({ length: 3 }, () => ({ 'from-state': 'release', 'to-state': 'release' })), { 'from-state': 'release', 'to-state': 'blocked' }];
+  assert.equal(nextState(stepOf(engines[top], 'blocked'), engines[top], facts, loop).to, 'build', 'back to Build, upstream of the Release it blocked in');
+  const notShown = { exitCode: 3, scriptOutput: { 'own-branch-fix': false, 'own-branch-why': 'x is not one the branch master in api adds or changes' } };
+  const human = walk('grouped-blocked', { ...ownBranch(OWN), 'own-branch-or-human': notShown });
+  assert.deepEqual(human.trail.slice(-3), ['check-on-master', 'own-branch-or-human', 'blocked-for-human']);
+  toHuman('grouped-blocked', human, /^Own-branch failure not shown/);
 });
 
 test('ASS-384 AC2: own-branch fixes count toward the fix-attempt budget — at 3, count-attempts sends the ticket to Blocked for Human saying the own-branch fix was tried', () => {
