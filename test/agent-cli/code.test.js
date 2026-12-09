@@ -310,6 +310,26 @@ test('automated-tests:verify-exist-and-runnable runs each test\'s list command i
   }
 });
 
+// Test-first: a list command that compiles the code under test fails on names the solution has yet to write. The failure says so, with what
+// to record instead, and is kept in the ticket's folder (automated-tests-check-<V>.md) for the step's next agent and Blocked; a pass removes it.
+test('automated-tests:verify-exist-and-runnable names a list command that compiles code the solution has yet to write, keeps the failure in automated-tests-check-<V>.md, and a pass removes it', async () => {
+  const f = await withTests([{ list: 'echo "./pkg/foo_test.go:12:9: undefined: NewThing"; echo "FAIL demo/pkg [build failed]"; exit 1', run: 'exit 1' }]);
+  const note = join(f.folder, 'automated-tests-check-A.md');
+  await fails(f.agent('automated-tests:verify-exist-and-runnable', 'p', 'ABC-3', 'A'), /list command failed \(exit 1\)[\s\S]*undefined: NewThing[\s\S]*names the tests without compiling them/);
+  const kept = readFileSync(note, 'utf8');
+  assert.match(kept, /^# Automated tests check failed/);
+  assert.match(kept, /undefined: NewThing/);
+  assert.match(kept, /grep -hoE/);
+  // Any other failure is kept too, without the compile hint.
+  writeFileSync(join(f.folder, 'automated-tests-A.json'), JSON.stringify([{ list: 'echo boom; exit 2', run: 'true' }]));
+  await fails(f.agent('automated-tests:verify-exist-and-runnable', 'p', 'ABC-3', 'A'), /list command failed \(exit 2\)/);
+  assert.doesNotMatch(readFileSync(note, 'utf8'), /without compiling/);
+  // A list that reads the names without compiling passes, and the note goes.
+  writeFileSync(join(f.folder, 'automated-tests-A.json'), JSON.stringify([{ list: 'echo TestNewThing', run: 'exit 1' }]));
+  assert.deepEqual(JSON.parse((await f.agent('automated-tests:verify-exist-and-runnable', 'p', 'ABC-3', 'A')).stdout), { tests: 1, listed: ['TestNewThing'] });
+  assert.equal(existsSync(note), false);
+});
+
 // ASS-498: two merge requests in one repository — an entry's "merge-request": <id> has its list command run with that MR's branch checked out.
 const HEAD = f => git(f.worktree, 'rev-parse', '--abbrev-ref', 'HEAD');
 

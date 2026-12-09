@@ -9,11 +9,47 @@ set -euo pipefail
 # it is Merged — then on the checkout as it stands. Prints
 # { tests, listed: [<line>…] }. Fails, naming the command, when one fails or finds nothing, or
 # when the tests are not recorded.
+#
+# The tests are written before the solution (Generate Automated Tests comes
+# before Generate Solution), so a list command must not need the solution:
+# one that compiles the code under test (Go's `go test -list`, tsc, javac…)
+# fails on every round while the tests call what the solution has yet to
+# write, and the step loops until Blocked. Such a failure — its output a
+# compiler's missing-symbol error (MISSING_SYMBOL) — is said as such, with
+# what to record instead (a list command that reads the test names without
+# compiling, e.g. a grep of the test file). Whatever failed is kept in the
+# ticket's folder as automated-tests-check-<variation>.md (the harness's own
+# file), which the step's next agent and Blocked's troubleshooter read: the
+# check runs in control, whose output no agent would see otherwise. A pass
+# removes it.
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../automated-tests.bash"
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../work.bash"
 
 [[ $# -eq 3 ]] || { echo "usage: automated-tests:verify-exist-and-runnable <project> <ticket-key> <variation>" >&2; exit 1; }
-key="$(upper "$2")"
-tests_setup automated-tests:verify-exist-and-runnable "$1" "$key" "$3"
+project="$1" key="$(upper "$2")" variation="$3"
+command=automated-tests:verify-exist-and-runnable
+# The check's own note in the ticket's folder; none when the ticket has no work folder.
+note="$(work_path "$command" "$1" "$key" "$3" "automated-tests-check-$3.md" 2>/dev/null || true)"
+# A compiler saying a name the code under test lacks: Go, TypeScript, Java/Kotlin, Rust, C#, Python's import.
+MISSING_SYMBOL='undefined: [A-Za-z_]|has no field or method|error TS(2304|2305|2307|2339|2551|2724)|[Cc]annot find (symbol|name|module)|Unresolved reference|cannot find (function|value|type|struct|macro)|error\[E0(412|425|432|433)\]|error CS0(103|117|246)|cannot import name'
+# failed <message> [<output>] — said on stderr, kept in the note, exit 1.
+failed() {
+  local message="$1" output="${2-}" hint=""
+  if [[ -n "$output" ]] && grep -qE "$MISSING_SYMBOL" <<< "$output"; then
+    hint="The list command compiles the code under test, which calls names the solution has not written yet (a compiler's missing-symbol error above): it fails on every round before Generate Solution. Record a list command that names the tests without compiling them — e.g. for Go \`grep -hoE '^func (Test|Example|Benchmark)[A-Za-z0-9_]*' <file>_test.go\`, not \`go test -list\` — its run command unchanged; Automated Testing runs it once the solution exists."
+  fi
+  echo "$command: $message" >&2
+  [[ -z "$output" ]] || echo "$output" >&2
+  [[ -z "$hint" ]] || echo "$command: $hint" >&2
+  if [[ -n "$note" ]]; then
+    { printf '# Automated tests check failed (%s)\n\n`%s %s %s %s` — %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$command" "$project" "$key" "$variation" "$message"
+      [[ -z "$output" ]] || printf '\n```\n%s\n```\n' "$(tail -n 40 <<< "$output" | cut -c 1-300)"
+      [[ -z "$hint" ]] || printf '\n%s\n' "$hint"
+    } | replace_file "$note" || true
+  fi
+  exit 1
+}
+tests_setup "$command" "$1" "$key" "$3"
 
 listed=()
 # ASS-498: an entry naming its merge request — "merge-request": <id>, two
@@ -56,21 +92,22 @@ while IFS= read -r entry; do
   mr="$(jq -r '.["merge-request"] // empty' <<< "$entry")"
   if [[ -n "$mr" ]]; then
     branch="$(jq -r --argjson id "$mr" '.[] | select(.id == $id) | .branch // empty' <<< "$mrs")"
-    [[ -n "$branch" ]] || { echo "automated-tests:verify-exist-and-runnable: $key $3 has no merge request $mr planned (ticket:merge-request-plan): $list" >&2; exit 1; }
+    [[ -n "$branch" ]] || failed "$key $3 has no merge request $mr planned (ticket:merge-request-plan): $list"
     # A merge request already Merged: the forge deleted its branch, its tests
     # are on the default branch now — listed on the checkout as it stands (at
     # this step, the default branch), not switched. Any other status with its
     # branch gone still fails below.
     if [[ "$(jq -r --argjson id "$mr" 'first(.[] | select(.id == $id)) | .status // empty' <<< "$mrs")" != Merged ]]; then
-      moved="$(switch to "$branch" 2>&1)" || { echo "automated-tests:verify-exist-and-runnable: could not check out merge request $mr's branch: $moved" >&2; exit 1; }
+      moved="$(switch to "$branch" 2>&1)" || failed "could not check out merge request $mr's branch: $moved"
       read -r -a restore <<< "$moved"
     fi
   fi
   status=0
   out="$(in_project automated-tests:verify-exist-and-runnable "$1" "$where" "$list" "$vm" 2>&1)" || status=$?
-  [[ $status -eq 0 ]] || { echo "automated-tests:verify-exist-and-runnable: list command failed (exit $status): $list" >&2; echo "$out" >&2; exit 1; }
-  [[ -n "${out//[[:space:]]/}" ]] || { echo "automated-tests:verify-exist-and-runnable: found no test: $list" >&2; exit 1; }
+  [[ $status -eq 0 ]] || failed "list command failed (exit $status): $list" "$out"
+  [[ -n "${out//[[:space:]]/}" ]] || failed "found no test: $list"
   while IFS= read -r line; do [[ -z "${line//[[:space:]]/}" ]] || listed+=("$line"); done <<< "$out"
   if [[ ${#restore[@]} -gt 0 ]]; then switch back "${restore[@]}"; restore=(); fi
 done < <(jq -c '.[]' <<< "$tests")
+[[ -z "$note" ]] || rm -f "$note"
 jq -nc --argjson n "$(jq length <<< "$tests")" '{ tests: $n, listed: $ARGS.positional }' --args "${listed[@]}"

@@ -22,7 +22,9 @@ export function limaHome(env = process.env) {
   if (env.LIMA_HOME) return env.LIMA_HOME;
   const file = env.HARNESS_FILE ?? join(dataDir(join(import.meta.dirname, '..', '..')), 'harness.json');
   const setIn = path => { try { return JSON.parse(readFileSync(path, 'utf8'))['lima-home']; } catch { return undefined; /* none: the next */ } };
-  return setIn(env.HARNESS_LOCAL_FILE ?? join(dirname(file), 'harness.local.json')) || setIn(file) || join(env.HOME || homedir(), '.lima');
+  const home = env.HOME || homedir(), set = setIn(env.HARNESS_LOCAL_FILE ?? join(dirname(file), 'harness.local.json')) || setIn(file);
+  // A leading ~ is the user's home, as lima-home.bash reads it.
+  return typeof set === 'string' && set !== '' ? (set === '~' || set.startsWith('~/') ? join(home, set.slice(1)) : set) : join(home, '.lima');
 }
 
 // limaEnv(env) — env with LIMA_HOME, where every VM lives (limaHome), unless it has one.

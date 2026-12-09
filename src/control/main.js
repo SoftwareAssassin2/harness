@@ -93,6 +93,7 @@ import { sessionSpend } from './finish.js';
 import { endTicketHealthRuns } from './triggers.js';
 import { recordControlCommit } from './control-commit.js';
 import { tickStats, tickStatsFile, newTickTimes } from './tick-stats.js';
+import { limaEnv } from './vm.js';
 
 const ROOT = join(import.meta.dirname, '..', '..');
 const args = process.argv.slice(2);
@@ -129,8 +130,10 @@ if (existsSync(pidfile)) {
 writeFileSync(pidfile, `${process.pid}\n`);
 
 // ASS-470: every agent.sh control runs, and every command that runs in turn, carries its pid (HARNESS_CONTROL_PID), so a
-// workstation connection one of them opens is recorded as this control's (workstation.bash says how).
-const ctx = createContext({ root: ROOT, env: { ...process.env, HARNESS_CONTROL_PID: String(process.pid) }, log: say, project });
+// workstation connection one of them opens is recorded as this control's (workstation.bash says how). They carry LIMA_HOME
+// too, resolved once here (limaEnv: harness.local.json's lima-home), so an agent's own limactl (a host agent of Blocked
+// reading its ticket's VM) finds the VMs where the harness keeps them, never in Lima's default folder.
+const ctx = createContext({ root: ROOT, env: limaEnv({ ...process.env, HARNESS_CONTROL_PID: String(process.pid) }), log: say, project });
 // The pidfile removed, when it still names this process; on 'exit', whatever the way out, with what still runs killed
 // and the workstation connections it still owns closing (ASS-470: detached, they outlive it).
 const removePidfile = () => { try { if (Number(readFileSync(pidfile, 'utf8')) === process.pid) rmSync(pidfile, { force: true }); } catch { /* gone */ } };

@@ -465,6 +465,22 @@ the merge-request plan, a branch no repository has, or changes not committed.
 Entries without it run as before. `automated-tests:verify-success` does not
 read the field yet: its `run` commands still all run in one checkout.
 
+Test-first `list` commands never compile the code under test. Generate
+Automated Tests runs before Generate Solution, so a `list` that builds the
+package (Go's `go test -list`, tsc, javac) fails on every name the solution
+has yet to write, `verify-exist-and-runnable` fails every round, and the step
+loops into Blocked. The prompt tells the agent to list the test names without
+compiling (Go: a `grep` of `func Test…` in the test file), and to keep a test
+whose `run` fails only to compile on those names: that is the test failing as
+it should, and Automated Testing runs it once the solution exists. The check
+itself is unchanged in what passes. A list failure whose output is a
+compiler's missing-symbol error (`undefined: X`, `cannot find symbol`,
+`TS2304`…) is said as such, with what to record instead. Every failure of the
+check is kept in `automated-tests-check-<variation>.md` in the ticket's
+folder (the harness's own file; a pass removes it), which the step's next
+agent reads and fixes, and Blocked's troubleshooter finds with the step's
+other files: the check runs in control, whose output no agent saw before.
+
 CI Checks (ASS-249; grouped Build only — v2-build and the flat engines have
 none — `ci-checks:verify`, in the VM, max-visits 3) runs, between Automated
 Testing and Code Review, the merge-request CI checks the project declares for
