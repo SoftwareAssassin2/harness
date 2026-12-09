@@ -36,6 +36,8 @@
 // and fetchSignedInAccountId gives the signed-in user's own account id, which
 // the downloader records once a cycle for the two to be compared.
 
+import { fetchCommentDates } from './jira-rest.js';
+
 const FIELDS = ['key', 'summary', 'description', 'status', 'priority', 'assignee', 'issuetype'];
 const DEFAULT_STORY_POINTS_FIELD = 'customfield_10016';
 const NO_SUBTASKS = 'issuetype not in subTaskIssueTypes()';
@@ -148,21 +150,44 @@ function accountIdIn(out) {
   return m && ACCOUNT_ID.test(m[1]) ? m[1] : null;
 }
 
-// fetchComments({ key }, run) → the ticket's comments, every page (ASS-37):
+// fetchComments({ key, rest? }, run) → the ticket's comments, every page (ASS-37):
 // [{ id, author, created, updated, body }], the body plain text. acli's
 // --json is taken to print the REST comment shape (id, author.displayName,
 // body in ADF, created, updated), bare or wrapped in { comments }; a string
 // author or body is taken as is, anything missing as null.
 //   acli jira workitem comment list --key <KEY> --paginate --json
-export async function fetchComments({ key }, run) {
+// acli prints no dates at all (only author, id, visibility and body, checked
+// live 2026-12), so every comment came back created: null and ticket:qa-
+// feedback, which reads only QA's comments since the ticket entered QA, read
+// none. With rest — { site, email, token, fetch }, the jira work source's
+// api-email and api-token (restOf) — a comment acli gives no date has its
+// created and updated read from Jira's REST API (jira-rest.js
+// fetchCommentDates), matched by id. A REST read that fails, or no rest,
+// keeps what acli gave: the comments are never lost for want of their dates.
+export async function fetchComments({ key, rest = null }, run) {
   const out = await run('acli', ['jira', 'workitem', 'comment', 'list', '--key', key, '--paginate', '--json']);
-  return listed(out, 'comments').map(c => ({
+  const comments = listed(out, 'comments').map(c => ({
     id: String(c.id),
     author: typeof c.author === 'string' ? c.author : c.author?.displayName ?? null,
     created: c.created ?? null,
     updated: c.updated ?? null,
     body: text(c.body),
   }));
+  if (!rest?.site || !rest.email || !rest.token || typeof rest.fetch !== 'function' || !comments.some(c => c.created == null)) return comments;
+  let dates;
+  try { dates = await fetchCommentDates({ site: rest.site, key, email: rest.email, token: rest.token }, rest.fetch); } catch { return comments; }
+  return comments.map(c => {
+    const d = dates.get(c.id);
+    return d ? { ...c, created: c.created ?? d.created, updated: c.updated ?? d.updated } : c;
+  });
+}
+
+// restOf(source, fetch) → fetchComments' rest for a jira work source: { site
+// (its board url's), email, token, fetch }, or null when it has no api-email
+// and api-token (or no readable url). The token stays in memory only.
+export function restOf(source, fetch = globalThis.fetch) {
+  if (!source?.['api-email'] || !source['api-token'] || typeof fetch !== 'function') return null;
+  try { return { site: parseBoardUrl(source.url).site, email: source['api-email'], token: source['api-token'], fetch }; } catch { return null; }
 }
 
 // fetchActiveSprints({ boardId }, run) → the board's active sprints, [{ id,

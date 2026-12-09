@@ -19,7 +19,9 @@ set -euo pipefail
 # Testing. QA's comments are those since the variation last entered the QA
 # step, refreshed first from Jira for a Jira project (the downloader syncs
 # comments only every so often; acli, ticket:sync-jira-comments; a fetch that
-# fails keeps what was synced), from work/<KEY>/jira-comments.json.
+# fails keeps what was synced), from work/<KEY>/jira-comments.json — their
+# dates read from Jira's REST API with the jira work source's api-email and
+# api-token (jira.js fetchComments; acli prints none).
 #
 # Exits:
 #   0  QA's latest comment reports a failure in the ticket's own work: the
@@ -80,11 +82,13 @@ if [[ "$(ticket_system "$command" "$project")" == jira && ( -z "$prefix" || "$ke
   tmp="$(mktemp)"
   if node --input-type=module -e '
       import { execFile } from "node:child_process";
-      import { writeFileSync } from "node:fs";
-      const { fetchComments } = await import(process.argv[1]);
+      import { readFileSync, writeFileSync } from "node:fs";
+      const { fetchComments, restOf } = await import(process.argv[1]);
       const run = (file, args) => new Promise((resolve, reject) => execFile(file, args, { maxBuffer: 64 * 1024 * 1024 }, (e, out, err) => (e ? reject(new Error(err.trim() || e.message)) : resolve(out))));
-      writeFileSync(process.argv[3], JSON.stringify({ comments: await fetchComments({ key: process.argv[2] }, run) }));' \
-      "$here_vm/../downloader/jira.js" "$key" "$tmp" 2>"$tmp.err" \
+      let rest = null;
+      try { rest = restOf((JSON.parse(readFileSync(process.argv[4], "utf8"))["work-sources"] ?? []).find(s => s.type === "jira" && s.url)); } catch { /* no dates from REST */ }
+      writeFileSync(process.argv[3], JSON.stringify({ comments: await fetchComments({ key: process.argv[2], rest }, run) }));' \
+      "$here_vm/../downloader/jira.js" "$key" "$tmp" "$projects/$project/project.json" 2>"$tmp.err" \
     && "$here_vm/ticket/sync-jira-comments.sh" "$project" "$key" "$tmp" >/dev/null 2>>"$tmp.err"; then
     verdict="$(reading "$(comments_of)")"
   else

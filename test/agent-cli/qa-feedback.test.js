@@ -139,6 +139,27 @@ test('a Jira project\'s comments are fetched again first (acli), so a comment th
   assert.equal(JSON.parse(s.read('jira-comments.json'))['9'].body, QA_FAILED, 'kept as the downloader keeps them');
 });
 
+test('undated comments (acli prints no dates, REST could not give them) are not dropped: QA\'s newest, by Jira id, still sends the ticket back; one whose id is older than a comment dated before QA is left out', async () => {
+  const s = setup();
+  writeFileSync(join(s.folder, 'jira-comments.json'), JSON.stringify({
+    100: { author: 'Dev', created: '2026-12-01T08:00:00Z', updated: null, body: 'Before QA: this fails on staging sometimes' },
+    90: { author: 'Dev', created: null, updated: null, body: 'Older still: missing data' },
+    120: { author: 'QA Engineer', created: null, updated: null, body: QA_FAILED },
+    110: { author: 'QA Engineer', created: null, updated: null, body: 'Starting testing now.' },
+  }));
+  const r = await s.qa();
+  assert.equal(r.code, 0, r.stderr);
+  assert.equal(r.out['qa-comment'], QA_FAILED);
+  const plan = s.read('execution-plan-A.md');
+  assert.match(plan, /Starting testing now/);
+  assert.doesNotMatch(plan, /Before QA|Older still/);
+  const all = setup();
+  all.comments([{ created: null, body: 'Earlier note' }, { created: null, body: QA_FAILED }]);
+  const a = await all.qa();
+  assert.equal(a.code, 0, a.stderr);
+  assert.equal(a.out['qa-comment'], QA_FAILED, 'every comment undated: the newest id decides');
+});
+
 test('ticket:change-state keeps the status the step\'s paired status replaces on the move (ticket-system-status-was): QA\'s own, as the QA step sends the ticket to Blocked', async () => {
   const s = setup();
   edit(s.at('projects', 'p', 'sprints', 'sprint-10', 'sprint.json'), sprint => {

@@ -219,6 +219,26 @@ test('on a comment cycle (comments given) each Jira sprint and backlog ticket\'s
   assert.equal(quiet.calls.filter(c => c.args[0] === 'ticket:sync-jira-comments').length, 0);
 });
 
+test('comments are fetched with the jira work source\'s REST credentials (their dates, which acli never prints), and without them when it has no api-email and api-token', async () => {
+  const dir = root({ last: ISO });
+  const file = join(dir, 'data', 'projects', 'p', 'project.json');
+  const config = JSON.parse(readFileSync(file, 'utf8'));
+  config['work-sources'].find(s => s.type === 'jira')['api-email'] = 'a@example.com';
+  config['work-sources'].find(s => s.type === 'jira')['api-token'] = 'secret';
+  writeFileSync(file, JSON.stringify(config));
+  const a = adapters(), seen = [], fetch = async () => ({ ok: true, json: async () => ({}) });
+  const fetchComments = a.jira.fetchComments;
+  a.jira.fetchComments = async opts => { seen.push(opts.rest ?? null); return fetchComments(opts); };
+  await runCycle({ root: dir, project: 'p', now: new Date(ISO), adapters: a, exec: recorder().exec, fetch, comments: new Set(), log: () => {} });
+  assert.ok(seen.length > 0);
+  for (const rest of seen) assert.deepEqual(rest, { site: 'https://x.atlassian.net', email: 'a@example.com', token: 'secret', fetch });
+  const plain = adapters(), none = [];
+  const plainFetch = plain.jira.fetchComments;
+  plain.jira.fetchComments = async opts => { none.push(opts.rest ?? null); return plainFetch(opts); };
+  await runCycle({ root: root({ last: ISO }), project: 'p', now: new Date(ISO), adapters: plain, exec: recorder().exec, comments: new Set(), log: () => {} });
+  assert.ok(none.length > 0 && none.every(r => r === null));
+});
+
 test('a ticket whose comments cannot be fetched keeps what it had and the cycle goes on; the failure is logged once, until a fetch for it works again', async () => {
   const comments = new Set(), lines = [];
   let broken = true;

@@ -121,6 +121,26 @@ export async function fetchBoardSprints({ site, boardId, email, token }, fetchFn
   return sprints.sort(byStart);
 }
 
+// fetchCommentDates({ site, key, email, token }, fetchFn) → Map of a ticket's
+// comment id (a string) to { created, updated }, ISO times (null when Jira
+// gives none): acli's comment list prints no dates (only author, id,
+// visibility and body, checked live 2026-12), so jira.js fetchComments reads
+// them here. Every page of:
+//   GET /rest/api/3/issue/<key>/comment?startAt=&maxResults=100
+//     → { comments: [{ id, created, updated, … }], startAt, maxResults, total }
+// Throws as get does (never naming the credentials).
+export async function fetchCommentDates({ site, key, email, token }, fetchFn) {
+  const dates = new Map();
+  for (let startAt = 0; ;) {
+    const page = await get({ site, email, token }, `/rest/api/3/issue/${encodeURIComponent(key)}/comment`, { startAt, maxResults: PAGE }, fetchFn);
+    const values = page.comments ?? [];
+    for (const c of values) if (c?.id != null) dates.set(String(c.id), { created: iso(c.created), updated: iso(c.updated) });
+    startAt += values.length;
+    if (done(page, values, startAt)) break;
+  }
+  return dates;
+}
+
 // done(page, values, read) — a startAt-paged list ends at isLast, an empty page, or (no isLast) its total read.
 const done = (page, values, read) => page.isLast === true || !values.length || (page.isLast === undefined && typeof page.total === 'number' && read >= page.total);
 

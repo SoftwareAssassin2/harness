@@ -1,7 +1,7 @@
 // The Jira adapter: acli's work-item search mapped to the sprint's ticket shape.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseBoardUrl, fetchSprintTickets, fetchBacklogTickets, fetchComments, fetchActiveSprints, fetchTicketsByKey, fetchSignedInAccountId } from '../../src/downloader/jira.js';
+import { parseBoardUrl, fetchSprintTickets, fetchBacklogTickets, fetchComments, restOf, fetchActiveSprints, fetchTicketsByKey, fetchSignedInAccountId } from '../../src/downloader/jira.js';
 
 const board = { site: 'https://x.atlassian.net', projectKey: 'EX', boardId: 5205 };
 
@@ -105,6 +105,37 @@ test('fetchComments reads acli as it really prints with --paginate (checked live
     { id: '541894', author: 'Ann Lee', created: null, updated: null, body: 'Line one\nline two' },
     { id: '541895', author: 'Bo', created: null, updated: null, body: 'Tab\there' },
   ]);
+});
+
+// acli prints no comment dates, so qa-feedback (QA's comments since the ticket
+// entered QA) read none: with the work source's REST credentials, an undated
+// comment's created and updated come from Jira's REST API, matched by id; a
+// REST read that fails, or no credentials, keeps acli's comments as they are.
+test('fetchComments gives undated acli comments their dates from Jira\'s REST API, matched by id; a REST failure or no credentials keeps acli\'s comments', async () => {
+  const out = JSON.stringify({ comments: [{ author: 'QA', body: 'AC2 failed', id: '700', visibility: 'public' }, { author: 'Bo', body: 'Old', id: '650', created: '2026-11-01T10:00:00.000+0000', updated: '2026-11-01T10:00:00.000+0000' }, { author: 'Cy', body: 'Not in REST', id: '701' }] });
+  const asked = [];
+  const fetch = async (url, init) => {
+    asked.push(url);
+    assert.match(init.headers.Authorization, /^Basic /);
+    return { ok: true, status: 200, headers: new Headers(), json: async () => ({ comments: [{ id: '650', created: '2026-01-01T00:00:00.000+0000' }, { id: '700', created: '2026-12-08T15:04:05.000+0000', updated: '2026-12-08T15:10:00.000+0000' }], startAt: 0, total: 2 }) };
+  };
+  const rest = restOf({ type: 'jira', url: 'https://x.atlassian.net/jira/software/c/projects/EX/boards/5', 'api-email': 'a@example.com', 'api-token': 'secret' }, fetch);
+  assert.equal(rest.site, 'https://x.atlassian.net');
+  assert.deepEqual(await fetchComments({ key: 'EX-5', rest }, async () => out), [
+    { id: '700', author: 'QA', created: '2026-12-08T15:04:05.000Z', updated: '2026-12-08T15:10:00.000Z', body: 'AC2 failed' },
+    { id: '650', author: 'Bo', created: '2026-11-01T10:00:00.000+0000', updated: '2026-11-01T10:00:00.000+0000', body: 'Old' },   // acli's own date kept
+    { id: '701', author: 'Cy', created: null, updated: null, body: 'Not in REST' },
+  ]);
+  assert.deepEqual(asked, ['https://x.atlassian.net/rest/api/3/issue/EX-5/comment?startAt=0&maxResults=100']);
+  const undated = [{ id: '700', author: 'QA', created: null, updated: null, body: 'AC2 failed' }, { id: '650', author: 'Bo', created: '2026-11-01T10:00:00.000+0000', updated: '2026-11-01T10:00:00.000+0000', body: 'Old' }, { id: '701', author: 'Cy', created: null, updated: null, body: 'Not in REST' }];
+  for (const broken of [async () => { throw new Error('network down'); }, async () => ({ ok: false, status: 401, statusText: 'Unauthorized', headers: new Headers(), json: async () => ({}) })]) {
+    assert.deepEqual(await fetchComments({ key: 'EX-5', rest: { ...rest, fetch: broken } }, async () => out), undated);
+  }
+  assert.deepEqual(await fetchComments({ key: 'EX-5' }, async () => out), undated);
+  assert.equal(restOf({ type: 'jira', url: 'https://x.atlassian.net/jira/software/c/projects/EX/boards/5' }, fetch), null, 'no api-email and api-token: no REST');
+  let called = false;
+  await fetchComments({ key: 'EX-5', rest: { ...rest, fetch: async () => { called = true; } } }, async () => JSON.stringify({ comments: [{ id: '650', body: 'x', created: '2026-11-01T10:00:00.000+0000' }] }));
+  assert.equal(called, false, 'every comment dated by acli: no REST call');
 });
 
 // ASS-152 AC1: acli's search refuses custom fields, so a ticket whose search

@@ -21,8 +21,9 @@
 // Done or In Testing is no send-back (the QA step's visits ran out).
 //
 // Then QA's comments: those created since the variation last entered the QA
-// step, newest first. QA's latest decides: one reporting a failure — failed
-// acceptance criteria or tests, an expectation not met, a bug, an error
+// step, newest first (an undated one kept unless its id shows it older).
+// QA's latest decides: one reporting a failure — failed acceptance criteria
+// or tests, an expectation not met, a bug, an error
 // (FAILED) — and not a wait on something outside the code (WAITING: an
 // account, access, another ticket, a person, a deploy) sends the ticket back
 // to build; none, or one that waits or reports no failure, is the operator's.
@@ -69,9 +70,19 @@ export function qaFeedback({ variation = {}, status = null, engine: name, engine
   const into = changes.slice(0, i).findLast(c => c['sub-state-change'] && deepest(c)['to-state'] === left && deepest(c)['state-engine'] === last.engine && deepest(c)['from-state'] !== left)
     ?? changes.slice(0, i).findLast(c => !c['sub-state-change'] && c['to-state'] === from);
   const since = into?.timestamp ?? null;
-  const listed = Object.values(comments && typeof comments === 'object' ? comments : {})
-    .filter(c => c && typeof c.body === 'string' && c.body.trim() !== '' && (since == null || (time(c.created) ?? 0) >= time(since)))
-    .sort((a, b) => (time(b.created) ?? 0) - (time(a.created) ?? 0))
+  // A comment with no created (acli prints no dates; jira.js reads them from
+  // REST, which can fail) is not dropped: Jira's comment ids rise over time,
+  // so one is QA's unless its id is no newer than a dated comment made before
+  // QA was entered, and comments are ordered by id where both have numeric
+  // ones (else by created) — the newest QA comment is still read.
+  const written = Object.entries(comments && typeof comments === 'object' ? comments : {})
+    .filter(([, c]) => c && typeof c.body === 'string' && c.body.trim() !== '')
+    .map(([id, c]) => ({ ...c, n: /^\d+$/.test(id) ? Number(id) : null, t: time(c.created) }));
+  const cut = since == null ? null : time(since);
+  const before = Math.max(-Infinity, ...written.filter(c => c.t != null && cut != null && c.t < cut && c.n != null).map(c => c.n));
+  const listed = written
+    .filter(c => cut == null || (c.t != null ? c.t >= cut : c.n == null || c.n > before))
+    .sort((a, b) => (a.n != null && b.n != null ? b.n - a.n : (b.t ?? 0) - (a.t ?? 0)))
     .map(c => ({ author: c.author ?? null, created: c.created ?? null, body: c.body.trim() }));
   const at = `${levels.slice(0, -1).map(l => l.id).join('/')}/${left}`;
   const base = { qa: true, at, status: qaStatus, since, comments: listed };

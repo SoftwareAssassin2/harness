@@ -52,6 +52,16 @@ test('an edited comment (its updated changed) is replaced; a deleted one, missin
   ]);
 });
 
+test('a later fetch with no dates for a comment (acli prints none, and REST could not give them) keeps the dates recorded', async () => {
+  const f = fixture();
+  await f.sync([comment('10', 'First')]);
+  await f.sync([{ id: '10', author: 'Ann Lee', created: null, updated: null, body: 'First, edited' }, { id: '12', author: 'Bo', created: null, updated: null, body: 'New' }]);
+  assert.deepEqual(f.read(), {
+    10: { author: 'Ann Lee', created: '2026-10-14T10:00:00.000+0000', updated: '2026-10-14T10:00:00.000+0000', body: 'First, edited' },
+    12: { author: 'Bo', created: null, updated: null, body: 'New' },
+  });
+});
+
 test('ticket:sync-jira-comments fails, writing nothing, on a bad project or ticket, a missing or malformed file, a comment without an id, or bad arguments', async () => {
   const f = fixture();
   await f.sync([comment('10', 'First')]);
