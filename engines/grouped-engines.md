@@ -988,9 +988,9 @@ An exit check's failure reaches Blocked's agents. A step whose exits ask a
 `automated-tests:verify-exist-and-runnable`) loops while it fails, and control
 used to keep only its no (the output went nowhere), so the troubleshooter
 could not tell why and handed the operator "run it yourself". Now:
-- Control keeps each failing check's exit and last lines on the variation,
-  `check-failures` (by filled command, with when; the same failure written
-  once). Blocked's `{problem}` says those recorded before the block ("Exit
+- Control keeps the exit and last lines of each check an agent's turn ends on
+  that fails on the variation, `check-failures` (by filled command, with when;
+  the same failure written once; a step's polled waits are not kept). Blocked's `{problem}` says those recorded before the block ("Exit
   checks that failed before this block", facts.js `checkFailures`).
 - Check First, for a loop whose failing step is an agent's step with one
   `script-succeeds` exit check, re-runs that check (on the host, the VM kept

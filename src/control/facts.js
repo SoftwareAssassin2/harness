@@ -195,7 +195,10 @@ export function ticketFacts(ctx, project, ticket, variation, since, vm, evaluati
       let argv;
       try { argv = fillArgs(command, ticketValues(project, ticket, variation)); } catch (error) { ctx.log('facts', `${ticket.key} ${variation.name}: ${error.message}`); return false; }
       if (checks.pending) return false;   // ASS-493: held by an earlier check; this one is asked once that has answered
-      const ok = askCheck(ctx, checks.evaluation, argv, vm, `${ticket.key} ${variation.name}`, sprintTicket(project, ticket) ? failure => keepCheckFailure(ctx, project, ticket, variation, argv, failure) : undefined);
+      // An agent's turn's exit checks (finish.js: its evaluation turn/…) keep their failures — a step's polled waits,
+      // asked every tick, do not: their failure is the wait itself.
+      const keep = sprintTicket(project, ticket) && String(checks.evaluation).startsWith('turn/');
+      const ok = askCheck(ctx, checks.evaluation, argv, vm, `${ticket.key} ${variation.name}`, keep ? failure => keepCheckFailure(ctx, project, ticket, variation, argv, failure) : undefined);
       if (ok === undefined) checks.pending = true;
       return ok === true;
     },

@@ -20,7 +20,8 @@ function setup({ failing = true, output = 'list command failed (exit 1)\nundefin
     succeeds: (argv, vm, who, onFail) => { if (failing) onFail?.({ exit: 1, output }); return !failing; },
     cli: async args => { calls.push(args); return ''; },
   };
-  const ask = () => ticketFacts(ctx, project, ticket, ticket.variations[0], undefined, undefined, `e${calls.length}-${Math.random()}`).scriptSucceeds(CHECK);
+  // An agent's turn's evaluation (finish.js: turn/<agent>/<started>), or a step's polled one (steps.js).
+  const ask = (evaluation = `turn/Agent/${Math.random()}`) => ticketFacts(ctx, project, ticket, ticket.variations[0], undefined, undefined, evaluation).scriptSucceeds(CHECK);
   return { ctx, ticket, calls, ask };
 }
 
@@ -45,6 +46,10 @@ test('a failing exit check is kept on the variation (check-failures, by command:
   const b = setup({ tickets: [] });
   b.ask();
   assert.equal(b.calls.length, 0);
+  // Nor a step's polled wait (asked every tick: its failure is the wait itself), only an agent's turn's exit checks.
+  const w = setup();
+  w.ask('demo/DEMO-1 A/7');
+  assert.equal(w.calls.length, 0);
 });
 
 test('Blocked\'s {problem} gives the exit checks that failed before the block, newest first, with their output; none once at another step, or recorded after the block', () => {
