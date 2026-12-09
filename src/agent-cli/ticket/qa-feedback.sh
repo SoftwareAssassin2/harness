@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Description: Read why QA sent a blocked ticket back, and send it back to build when QA reports failed acceptance criteria or tests — ticket:qa-feedback <project> <ticket-key> <variation>.
+set -euo pipefail
+
+# grouped-blocked's QA Feedback, its first step after counting its attempts.
+# QA Testing (grouped-qa's qa-testing, a step marked is-qa) waits while the
+# ticket system says In Testing; a QA engineer who fails the ticket comments
+# why (the failed acceptance criteria, the failing test, what it expected and
+# got) and moves it off In Testing (In Progress, say), and the QA step exits
+# to Blocked — whose paired status, On Hold, then replaces QA's. Before this,
+# Blocked read only that status, found nothing to fix ("Jira status set
+# upstream") and asked the operator to move the ticket back to In Testing,
+# QA's comment never read.
+#
+# Here (qa-feedback.js says how): the block is QA's when the variation entered
+# Blocked from an is-qa step with QA's own status — the one the ticket had as
+# it moved into Blocked (ticket-system-status-was, kept on that change by
+# sprint.bash's sync_paired_status), else its status now — neither Done nor In
+# Testing. QA's comments are those since the variation last entered the QA
+# step, refreshed first from Jira for a Jira project (the downloader syncs
+# comments only every so often; acli, ticket:sync-jira-comments; a fetch that
+# fails keeps what was synced), from work/<KEY>/jira-comments.json.
+#
+# Exits:
+#   0  QA's latest comment reports a failure in the ticket's own work: the
+#      feedback (QA's status and comments) goes into the variation's
+#      execution-plan-<variation>.md as an "## Own-branch fix" section, which
+#      Generate Solution reads first, and the change log; it prints {
+#      own-branch-fix: true, own-branch-source: "qa", qa-sent-back: true,
+#      qa-status, qa-comment, summary, resume-at (Generate Solution's group,
+#      as ticket:own-branch-fix's: fix-resume-step.js), resume-source,
+#      resume-why, resume-ignored, ai-feedback-short: null, ai-feedback-long:
+#      null }: control (engine.js ownBranchFix) resumes the ticket there, its
+#      visit counts restarted, and the ticket system follows the step's paired
+#      status (In Progress); ticket:fix-attempts counts it, so a ticket QA
+#      keeps failing reaches the operator after three.
+#   4  QA's block, but no comment since it entered QA, or its latest comment
+#      waits on something outside the code (an account, access, another
+#      ticket, a person) or reports no failure: the operator's — Blocked for
+#      Human, its feedback QA's status and comment (ai-feedback-short/-long),
+#      logged in the change log.
+#   3  not QA's block (another step's, or a QA status of Done or In
+#      Testing): { qa-sent-back: false, qa-why }, nothing written; Blocked
+#      goes on (Check First, Troubleshoot) as before.
+#   1  bad arguments, an unknown ticket or variation.
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../vm.bash"
+source "$here_vm/code.bash"
+source "$here_vm/work.bash"
+source "$here_vm/ticket-system.bash"
+
+command=ticket:qa-feedback
+[[ $# -eq 3 ]] || { echo "usage: $command <project> <ticket-key> <variation>" >&2; exit 1; }
+project="$1" key="$(upper "$2")" variation="$3"
+variation_exists "$command" "$project" "$key" "$variation"
+found="$(variation_field . "$command" "$project" "$key" "$variation")"
+status="$(jq -r --arg key "$key" 'first((.features, .bugs, .spikes) // [] | .[] | select(.key | ascii_downcase == ($key | ascii_downcase))) | .["ticket-system-status"] // empty' "$(sprint_file "$command" "$project")")"
+engine="$(jq -r '.["execution-state-engine"] // empty' "$projects/$project/project.json")"
+files="$(engine_files "$project" | jq -Rsc 'split("\n") | map(select(. != ""))')"
+folder="$(ticket_folder "$command" "$project" "$key")"
+
+# reading <comments-json> — qa-feedback.js's verdict.
+reading() {
+  jq -nc --argjson variation "$found" --arg status "$status" --arg engine "$engine" --argjson files "$files" --argjson comments "$1" \
+    '{ variation: $variation, status: (if $status == "" then null else $status end), engine: $engine, engineFiles: $files, comments: $comments }' \
+    | node "$here_vm/ticket/qa-feedback.js"
+}
+comments_of() { jq -c 'if type == "object" then . else {} end' "$folder/jira-comments.json" 2>/dev/null || echo '{}'; }
+
+verdict="$(reading "$(comments_of)")"
+if [[ "$(jq -r .qa <<< "$verdict")" != true ]]; then
+  jq -c '{ "qa-sent-back": false, "qa-why": .why }' <<< "$verdict"
+  echo "$command: not QA's block: $(jq -r .why <<< "$verdict")" >&2
+  exit 3
+fi
+
+# QA's comments refreshed from Jira (an off-board ticket has none to fetch).
+refreshed=""
+prefix="$(off_board_prefix "$command" "$project")"
+if [[ "$(ticket_system "$command" "$project")" == jira && ( -z "$prefix" || "$key" != "$prefix-"* ) && "${ACLI_DISABLED:-}" != 1 ]]; then
+  tmp="$(mktemp)"
+  if node --input-type=module -e '
+      import { execFile } from "node:child_process";
+      import { writeFileSync } from "node:fs";
+      const { fetchComments } = await import(process.argv[1]);
+      const run = (file, args) => new Promise((resolve, reject) => execFile(file, args, { maxBuffer: 64 * 1024 * 1024 }, (e, out, err) => (e ? reject(new Error(err.trim() || e.message)) : resolve(out))));
+      writeFileSync(process.argv[3], JSON.stringify({ comments: await fetchComments({ key: process.argv[2] }, run) }));' \
+      "$here_vm/../downloader/jira.js" "$key" "$tmp" 2>"$tmp.err" \
+    && "$here_vm/ticket/sync-jira-comments.sh" "$project" "$key" "$tmp" >/dev/null 2>>"$tmp.err"; then
+    verdict="$(reading "$(comments_of)")"
+  else
+    refreshed=" (QA's comments could not be fetched again, so those last synced were read: $(head -c 300 "$tmp.err" | tr '\n' ' '))"
+  fi
+  rm -f "$tmp" "$tmp.err"
+fi
+
+qa_status="$(jq -r '.status // "not known"' <<< "$verdict")"
+said="$(jq -r '[.comments[] | "\(.author // "someone"), \(.created // "?"):\n\(.body)"] | join("\n\n") | .[0:6000]' <<< "$verdict")"
+newest="$(jq -r '.comments[0].body // ""' <<< "$verdict")"
+why="$(jq -r .why <<< "$verdict")"
+at="$(jq -r .at <<< "$verdict")"
+
+if [[ "$(jq -r '.["send-back"]' <<< "$verdict")" == true ]]; then
+  resume="$(jq -nc --arg project "$project" --arg ticket "$key" --argjson variation "$found" --arg engine "$engine" --argjson files "$files" \
+    '{ project: $project, ticket: $ticket, variation: $variation, engine: $engine, engineFiles: $files, declared: "generate-solution",
+       declaredBy: "Blocked'"'"'s QA feedback (QA sent it back) declares" }' | node "$here_vm/ticket/fix-resume-step.js")"
+  attempt="$(jq -r '(.["own-branch-fixes"] // 0) + 1' <<< "$found")"
+  section="$(printf '## Own-branch fix (%s, Blocked, variation %s, attempt %s): QA sent it back\n\nQA moved the ticket to %s from In Testing (%s) and said:\n\n%s\n\nStep added: fix what QA reports in this ticket'"'"'s own merge requests (Generate Solution) — each failed acceptance criterion and failing test it names, at the file and line it names — and make the automated tests cover it; then carry on with this plan'"'"'s own work.' \
+    "$(date -u +%Y-%m-%d)" "$variation" "$attempt" "$qa_status" "$at" "$(sed 's/^/> /' <<< "$said")")"
+  plan="$folder/execution-plan-$variation.md"
+  [[ ! -s "$plan" ]] || section=$'\n'"$section"
+  append_line "$plan" "$section"
+  blocked_log "$project" "$key" "$variation" "QA Feedback" "QA sent the ticket back from $at (ticket system: $qa_status). $why$refreshed. Its comments, newest first:"$'\n'"$(sed 's/^/> /' <<< "$said")"$'\n'"Recorded in execution-plan-$variation.md's Own-branch fix section; back to Generate Solution's group ($(jq -r '.["resume-at"] // "the step it blocked at"' <<< "$resume")), the visit counts restarted."
+  jq -c --arg status "$qa_status" --arg comment "$newest" --arg plan "execution-plan-$variation.md" \
+    '{ "own-branch-fix": true, "own-branch-source": "qa", "own-branch-why": "QA sent it back", "qa-sent-back": true, "qa-status": $status, "qa-comment": $comment,
+       summary: "QA sent it back (\($status)): \($comment | split("\n")[0] | .[0:100])", "plan-revised": $plan } + . + { "ai-feedback-short": null, "ai-feedback-long": null }' <<< "$resume"
+  exit 0
+fi
+
+if [[ -n "$newest" ]]; then
+  short="QA set $qa_status: $(head -n 1 <<< "$newest" | cut -c 1-100)"
+  long="QA moved the ticket off In Testing to $qa_status at $at, and it is not a failure for the agents to fix ($why). QA's comments since it entered QA, newest first:"$'\n\n'"$said"$'\n\n'"Do what QA waits on, then move the ticket back to In Testing in the ticket system and choose Resolved; or, if QA reports a defect after all, choose Resolved with build as the step."
+else
+  short="QA set $qa_status with no comment"
+  long="QA moved the ticket off In Testing to $qa_status at $at with no comment since it entered QA$refreshed. Ask QA why; then move it back to In Testing and choose Resolved, or send it back to build with what QA reports in its change log."
+fi
+blocked_log "$project" "$key" "$variation" "QA Feedback" "QA's block, for the operator: $why$refreshed. $long"
+jq -nc --arg status "$qa_status" --arg comment "$newest" --arg short "$short" --arg long "$long" --arg why "$why" \
+  '{ "qa-sent-back": false, "qa-status": $status, "qa-comment": (if $comment == "" then null else $comment end), "qa-why": $why, summary: $short, "ai-feedback-short": $short, "ai-feedback-long": $long }'
+exit 4

@@ -55,7 +55,10 @@
 # ticket's ticket-system-status becomes the paired-ticket-system-status of the
 # variation's step (in its state-engine) when that differs, through
 # ticket:set-ticket-system-status, which says so on stdout; a step without
-# one, or an engine not found, changes nothing. Only the top level pairs: a
+# one, or an engine not found, changes nothing. The status it replaces, when
+# the ticket had one, is kept on the variation's latest state change as
+# ticket-system-status-was (QA's own as the QA step sends it to Blocked,
+# which ticket:qa-feedback reads). Only the top level pairs: a
 # step inside a sub-engine takes its group step's (ASS-67). First, a variation
 # now at its engine's done step (is-done) takes the ticket's worked-manually
 # off (ASS-166, ticket:set-manual): a ticket done is no longer worked by hand,
@@ -169,6 +172,11 @@ sync_paired_status() {
   fi
   paired="$(engine_steps_of "$command" "$engine" "$project" 2>/dev/null | jq -r --arg id "$state" 'first(.[] | select(.id == $id) | .["paired-ticket-system-status"] // empty) // empty' 2>/dev/null || true)"
   [[ -n "$paired" && "$paired" != "$current" ]] || return 0
+  # The status it replaces kept on the move that replaced it (ticket-system-status-was): QA's own (In Progress, say)
+  # as the QA step sends the ticket to Blocked, whose On Hold replaces it, for Blocked to read (ticket:qa-feedback).
+  [[ -z "$current" ]] || update_whole_ticket "$command" "$project" "$ticket" --arg name "$variation" --arg was "$current" '
+    .variations |= map(if .name == $name and (.["is-deleted"] | not) and ((.["state-changes"] // []) | length) > 0
+      then .["state-changes"][-1]["ticket-system-status-was"] = $was else . end)'
   "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ticket/set-ticket-system-status.sh" "$project" "$ticket" "$paired"
   echo "$command: $ticket ticket system status → $paired"
 }

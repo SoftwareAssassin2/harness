@@ -922,6 +922,35 @@ often. The kept block reads "its branch brought up to date with its base
 (…)", "its numbered file renamed, its number taken (…)" or "its base could
 not be brought in mechanically (…)" (facts.js blockHistory).
 
+Blocked reads QA's feedback first. QA Testing (grouped-qa's `qa-testing`,
+marked `is-qa`) sends the ticket to Blocked when QA moves it off In Testing,
+and Blocked's own paired status (On Hold) then replaces QA's. Before, the run
+read only that status ("Jira status set upstream, nothing to fix"), never
+QA's comment, and asked the operator to move the ticket back. Now Read QA's
+Feedback (`qa-feedback`, `ticket:qa-feedback`, on the host), right after
+counting the attempts:
+- It reads QA's status as the ticket moved into Blocked: the change into
+  Blocked keeps it as `ticket-system-status-was` (sprint.bash
+  `sync_paired_status` keeps the status any paired status replaces). It also
+  reads QA's comments since the ticket entered QA, fetched again from Jira
+  first (the downloader syncs comments only every so often), into
+  `work/<KEY>/jira-comments.json`.
+- QA's latest comment reporting a failure (failed acceptance criteria or
+  tests, an expectation not met, a bug) and not a wait on something outside
+  the code (exit 0): QA's status and comments go into the plan's
+  `## Own-branch fix` section and the change log, and the run is done with
+  Generate Solution's group as its `resume-at` (`own-branch-fix: true`,
+  `own-branch-source: qa`). Control resumes the ticket at Build, its visit
+  counts restarted, and the ticket system follows Build's paired status. It
+  counts as a fix attempt, so a ticket QA fails three times reaches the
+  operator.
+- No comment, or one that waits on an account, access, another ticket or a
+  person, or reports no failure (exit 4): Blocked for Human, its feedback
+  QA's status and comment.
+- Any other block, or a QA status of Done or In Testing (the QA step's visits
+  ran out) (exit 3): Check First, as before. Blocked's `{problem}` names QA's
+  status and comment whenever the run has them.
+
 Blocked checks first (ASS-390 AC4). After counting its attempts and before
 any agent is dispatched, Check First (`check-first`, `ticket:recheck-block`,
 on the host, the VM kept running) re-runs the check the ticket failed: the
@@ -974,6 +1003,10 @@ could not tell why and handed the operator "run it yourself". Now:
   agent it runs `LIMA_HOME` as resolved (harness.local.json's `lima-home`),
   and `lima-home.bash` finds itself when sourced from zsh, so a shell's
   `lima_home` no longer reads Lima's default folder.
+- A VM started by hand while its variation is at Blocked or Blocked for Human
+  is stopped again by control's lifecycle within a tick. `vm:start` caught
+  that way now says so and names `vm:hold <project> <KEY> <var> on`, which
+  keeps it running for work by hand.
 
 Repair Environment fixes whatever blocks the ticket within its scope (ASS-390
 AC1): in the ticket's VM (or, before it is set up, its own host worktree) —

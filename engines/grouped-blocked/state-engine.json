@@ -16,11 +16,45 @@
                     "condition": {
                         "exit-code": 0
                     },
-                    "move-to-state": "check-first"
+                    "move-to-state": "qa-feedback"
                 },
                 {
                     "condition": {
                         "exit-code": 3
+                    },
+                    "move-to-state": "blocked-for-human"
+                },
+                {
+                    "condition": {
+                        "not": {
+                            "exit-code": 0
+                        }
+                    },
+                    "move-to-state": "qa-feedback"
+                }
+            ]
+        },
+        {
+            "id": "qa-feedback",
+            "sequence": 2,
+            "name": "Read QA's Feedback",
+            "description": "A block from QA Testing (a step marked is-qa: grouped-qa's qa-testing exits to blocked on any ticket-system status but Done, In Testing or none) is QA sending the ticket back; its reason is QA's comment, never the status alone, which Blocked's own paired status (On Hold) replaces as the ticket enters it. ticket:qa-feedback (on the host) reads QA's status as it was when the ticket moved into Blocked (the change's ticket-system-status-was, sprint.bash sync_paired_status) and QA's comments since the ticket entered QA (refreshed from Jira first, work/<KEY>/jira-comments.json). QA's latest comment reporting failed acceptance criteria or tests (exit 0): QA's feedback goes into the plan's Own-branch fix section and the change log, and the run is done with Generate Solution's group as its resume-at (own-branch-fix, source qa: control's ownBranchFix, the visit counts restarted, the ticket system following Build's paired status; counted by ticket:fix-attempts). No comment, or one that waits on something outside the code (an account, another ticket, a person) or reports no failure (exit 4): Blocked for Human, its feedback QA's status and comment. Not QA's block (exit 3, or the command failing): Check First, as before",
+            "vm": "running",
+            "record-script-output": true,
+            "action": {
+                "type": "script",
+                "command": "./agent.sh ticket:qa-feedback {project} {work-item} {variation}"
+            },
+            "exit-events": [
+                {
+                    "condition": {
+                        "exit-code": 0
+                    },
+                    "move-to-state": "done"
+                },
+                {
+                    "condition": {
+                        "exit-code": 4
                     },
                     "move-to-state": "blocked-for-human"
                 },
@@ -36,7 +70,7 @@
         },
         {
             "id": "check-first",
-            "sequence": 2,
+            "sequence": 3,
             "name": "Check First",
             "description": "ASS-390 AC4: before any agent is dispatched, the blocked step's failing check is re-run as it ran (ticket:recheck-block, on the host, the VM kept running for it): the step the ticket blocked at, found from its state changes, when it is a script step — Automated Testing's the recorded automated tests — and none that changes anything outside the ticket (a merge, a restart, a VM made). Passing now (exit 0), the run is done, needs-fix false, \"Passed on re-check; nothing to fix\" in the change log, and the ticket resumes; still failing, not a script step, or not run (exit 3, or the command failing) goes on to Troubleshoot. Passes in a row that block again are counted as fix attempts (ticket:fix-attempts), so a check that only passes on re-check reaches the operator. ASS-474: a block that is a loop which ran out of visits (the step it was blocked at moved on into a step already visited its max-visits times) is never resumed here: the step that kept sending it back is re-run for its output and it goes on to Troubleshoot, the loop (the step that ran out, the steps repeated, the step that kept failing) in the change log and kept with the run in blocks; a loop Troubleshoot finds nothing to fix in counts as a fix attempt",
             "vm": "running",
@@ -64,7 +98,7 @@
         },
         {
             "id": "find-where",
-            "sequence": 3,
+            "sequence": 4,
             "name": "Find Where to Troubleshoot",
             "description": "In the variation's VM once it is set up; on the host before (its Setup is what failed). ASS-509: visited at most twice in a run — Bring the Base In sends it back once to troubleshoot the branch brought up to date; a third time is Blocked for Human",
             "vm": "running",
@@ -92,7 +126,7 @@
         },
         {
             "id": "troubleshoot",
-            "sequence": 4,
+            "sequence": 5,
             "name": "Troubleshoot",
             "description": "Find why the ticket is blocked, learning from its earlier blocks (the runs kept in its blocks)",
             "vm": "running",
@@ -130,7 +164,7 @@
         },
         {
             "id": "troubleshoot-on-host",
-            "sequence": 5,
+            "sequence": 6,
             "name": "Troubleshoot on the Host",
             "description": "Find why the ticket is blocked, learning from its earlier blocks (the runs kept in its blocks)",
             "action": {
@@ -166,7 +200,7 @@
         },
         {
             "id": "classify",
-            "sequence": 6,
+            "sequence": 7,
             "name": "Classify",
             "description": "A harness issue (a fix ticket in the harness project's backlog), a project issue (its cause in the project's own code: checked against the latest master before anything is raised, ASS-163) or an environment issue (repaired in place: a repository the project lacks, that Troubleshoot named, is one), with its reasoning. ASS-390: or a dependency (the block only waits for one of the ticket's own merge requests in another repository to merge: Await Sequential Merge's to wait on, AC5). Each outcome is one exit on its issue (classify-issue-grouped's enum); an outcome with no exit of its own is Blocked for Human, never a stuck run. ASS-391: or a Claude usage or rate limit (rate-limit: Await Rate Limit, on the API key fallback at once or waiting for the reset); ASS-395 AC5: or a missing or failing credential (credentials: a fresh credentials check, the project's hold waited on, else Blocked for Human). ASS-418: a host agent, so its VM is stopped here (started again, by the lifecycle, at the next step that needs it). ASS-427: or a problem in the ticket's VM fixable in place there whose source is the golden image or the harness's VM setup (vm: a missing tool or package, a cache, a pulled image, a harness-written VM file such as /run/harness/npmrc — the credential valid but the VM not set up to use it, AC5): Repair the VM, which fixes it in the VM at once and in its source for later VMs, the ticket not waiting for any golden build; image is now what cannot be fixed in place (the Lima template: cpus, memory, disk; kernel settings; the image's build itself), on today's path (AC4). ASS-509: or the ticket's branch behind its base (behind-base: the failure explained by files or changes origin/<base> has and the branch lacks), or a numbered file whose number origin/<base> or an older open merge request took (numbered-file-taken), each with its repository and branch: Bring the Base In fixes either itself, never the operator",
             "vm": "stopped",
@@ -338,7 +372,7 @@
         },
         {
             "id": "check-on-master",
-            "sequence": 7,
+            "sequence": 8,
             "name": "Check on the Latest Master",
             "description": "The operator's decision box (ASS-163): is the failure a problem on the latest master? The project's master CI for the job Troubleshoot named, asked read-only on the host (project:check-on-master: glab, gh). Failed there (exit 0): a blocking bug in the project's ticket system, with that evidence, waited on. Passed (exit 3): not master's — nothing raised; a failure in the ticket's own branch goes back to Generate Solution (ASS-384, own-branch-or-obstacle), else our environment or access: the plan grows by the obstacle's fix. No master evidence (exit 4: no such job, forge unreachable, nothing named) is not proven: no bug; a failure shown to be in the ticket's own branch goes back to Generate Solution (own-branch-or-human), else Blocked for Human asking the operator; Have AI Try Again repeats the check. On the harness project (exit 2) not checked: raised as before. ASS-418: a forge read on the host, so its VM is stopped here (started again, by the lifecycle, at the next step that needs it). ASS-492: with nothing named (no failing repository or job) there is nothing to check: exit 4, its feedback saying Troubleshoot named no failing check and giving the run's ({run}) summary, root cause, Classify's reasoning and any missing change, never a blank job or repository. Own branch (exit 5): Classify put the cause in the ticket's own branch (own-branch true), which is never a master bug — master is not asked, nothing raised, and the ticket goes to the own-branch fix (own-branch-or-human), its feedback for the operator only when that cannot show the failing file to be the ticket's own",
             "vm": "stopped",
@@ -390,7 +424,7 @@
         },
         {
             "id": "own-branch-or-obstacle",
-            "sequence": 8,
+            "sequence": 9,
             "name": "Check for an Own-Branch Fix",
             "description": "ASS-384: master passed the job, so the failure is not the project's master's. When Classify put it in the ticket's own branch and the failing file Troubleshoot named is one the variation's branch adds or changes (ticket:own-branch-fix, its VM's checkout read, VM kept running), the finding goes into execution-plan-<variation>.md and the run is done with its resume-at — Generate Solution's group, the ticket fixing its own defect (control: ownBranchFix, the visit counts restarted; counted by ticket:fix-attempts). Else (exit 3, or the command failing) the obstacle fix, made by Repair Project in a separate fix merge request (ASS-390). ASS-492: a missing change Classify named (no failing file) is planned the same way, as on Check for an Own-Branch Fix Before the Operator",
             "vm": "running",
@@ -418,7 +452,7 @@
         },
         {
             "id": "own-branch-or-human",
-            "sequence": 9,
+            "sequence": 10,
             "name": "Check for an Own-Branch Fix Before the Operator",
             "description": "ASS-384: master could not show the failure (not proven). The same check as Check for an Own-Branch Fix: the ticket's own branch shown, the finding into its plan and back to Generate Solution's group; else (exit 3, or the command failing) Blocked for Human with check-on-master's feedback, as before. ASS-492: nothing failed but Classify (own-branch true) named a missing change in one of the project's repositories (missing-change, missing-change-repository): the change planned on the ticket's merge request there still Open or Not Created, else on a new one (planned-by Blocked, its why Classify's reasoning), the finding into the plan and back to Generate Solution's group, no operator gate",
             "vm": "running",
@@ -446,7 +480,7 @@
         },
         {
             "id": "catch-up-base",
-            "sequence": 10,
+            "sequence": 11,
             "name": "Bring the Base In",
             "description": "ASS-509: Classify said behind-base or numbered-file-taken. ticket:catch-up-base (on the host, its VM running) brings the latest origin/<base> into each of the ticket's live branches (only the repository Classify named, when one of them): rebased and pushed --force-with-lease while its merge request is not opened yet, merged in and pushed plainly once it is (never rewriting a branch the forge shows); a branch gone from origin, or with nothing of its own, never pushed again, renames each numbered file merge-request:check-numbered-files says collides (every reference on the branch, the recorded automated tests through automated-tests:record), pushes, logs each in the change log, and re-runs the blocked step's check (ticket:recheck-block). Passing, or no check of the harness's own to re-run (exit 0, own-branch-fix true, no resume-at): done, the ticket resuming where it was blocked, its visit counts restarted. A conflict, uncommitted changes, a parted branch or a rename it cannot make (exit 0, own-branch-source behind-base-conflict): nothing forced, an Own-branch fix section in the plan, done with Generate Solution's group as its resume-at. Brought in but the check still failing (exit 4): Troubleshoot again, on the branch as it is now. Nothing to bring in (exit 3), a fetch or push that failed (exit 5), or the command failing: Blocked for Human with why. Each run that ends done is a fix attempt (ticket:fix-attempts: base-catch-ups)",
             "vm": "running",
@@ -480,7 +514,7 @@
         },
         {
             "id": "plan-obstacle-fix",
-            "sequence": 11,
+            "sequence": 12,
             "name": "Plan the Obstacle Fix",
             "description": "Not on the latest master (ASS-163 AC3): nothing raised in the project; the ticket's plan records the obstacle (ticket:plan-obstacle-fix appends it to execution-plan.md, no scope added). ASS-390 AC2: then (a missing repository named still added first, its obstacle-repair add-repository) Repair Project fixes the product code in its way in a separate small merge request (change/<KEY>-fix-<n>), never the ticket's own branch, and the ticket waits on it — replacing Repair Environment's steps on this path; a fix it cannot show to work is Blocked for Human",
             "vm": "running",
@@ -523,7 +557,7 @@
         },
         {
             "id": "find-where-to-repair-project",
-            "sequence": 12,
+            "sequence": 13,
             "name": "Find Where to Repair the Project",
             "description": "ASS-390: in the variation's VM once it is set up; on the host, in a clone of its own, before",
             "vm": "running",
@@ -549,7 +583,7 @@
         },
         {
             "id": "repair-project",
-            "sequence": 13,
+            "sequence": 14,
             "name": "Repair the Project",
             "description": "ASS-390 AC2: a project issue not on the latest master and not the ticket's own branch (ASS-384), in the variation's VM: the product code in the ticket's way fixed in a separate small merge request on its own branch, change/<KEY>-fix-<n> from the repository's default branch, shown to work there, pushed and opened through merge-request:create-fix (its title and description naming the ticket it unblocks and why) — never the ticket's own branches, a credential, the Mac or the shared checkout. Opened (fixed), the ticket waits on it; not shown to work, Blocked for Human with what was tried",
             "vm": "running",
@@ -587,7 +621,7 @@
         },
         {
             "id": "repair-project-on-host",
-            "sequence": 14,
+            "sequence": 15,
             "name": "Repair the Project on the Host",
             "description": "ASS-390 AC2: the variation has no VM yet — the same fix in a clone of its own in a temporary folder, never the Mac's shared checkout or the ticket's own worktree's branch; else Blocked for Human with what was tried",
             "action": {
@@ -624,7 +658,7 @@
         },
         {
             "id": "wait-on-fix-merge-request",
-            "sequence": 15,
+            "sequence": 16,
             "name": "Wait on the Fix Merge Request",
             "description": "ASS-390 AC6: record the fix merge request Repair Project opened (its fix-merge-request, one merge-request:create-fix recorded for the variation) as what the ticket waits on, as a fix ticket is (ticket:wait-on --merge-request); none named, or one not opened so, is Blocked for Human",
             "record-script-output": true,
@@ -651,7 +685,7 @@
         },
         {
             "id": "await-fix-merge-request",
-            "sequence": 16,
+            "sequence": 17,
             "name": "Await the Fix Merge Request",
             "description": "ASS-390 AC6: wait until the fix merge request is merged, polling while it is open (exit 1, its waiting-exit-code: no failure counted), the ticket's Health naming it and saying it needs approval (ticket:fix-landed); merged, the run is done and the ticket resumes, its visit counts restarted as for a landed fix; closed unmerged (exit 3), or nothing to wait on (exit 4), is a question for the operator: Blocked for Human",
             "record-script-output": true,
@@ -685,7 +719,7 @@
         },
         {
             "id": "dependency-wait",
-            "sequence": 17,
+            "sequence": 18,
             "name": "Wait for the Dependency Merge Request",
             "description": "ASS-390 AC5: Classify said the block only waits for one of the ticket's own dependency merge requests (one another of its merge requests depends on, in another repository) to merge — an image or package published only after it merges. Shown so from the variation's merge requests (ticket:dependency-wait, on the host), the run is done with Build as its resume-at and Await Sequential Merge (ASS-335/365) as the step Build starts at (resume-sub-at), its visit counts restarted; not shown, or no such step to resume at, Blocked for Human saying why",
             "record-script-output": true,
@@ -712,7 +746,7 @@
         },
         {
             "id": "add-repository",
-            "sequence": 18,
+            "sequence": 19,
             "name": "Add the Missing Repository",
             "description": "Repair Environment's first step (ASS-121), on the host: a repository the project lacks that Troubleshoot named (missing-repository) is added to project.json once the harness can access it (glab, gh: read-only) and downloaded into the VM, and the ticket retries; one it cannot access is not added: Blocked for Human, naming it and why. One another project lists is refused, nothing changed (exit 4, ASS-160): Blocked for Human, saying the ticket needs that project's access (it belongs there, or must be done on the Mac). None named, or one already listed (exit 2): nothing added, the environment repaired in place as for any other cause",
             "vm": "running",
@@ -768,7 +802,7 @@
         },
         {
             "id": "repair-environment",
-            "sequence": 19,
+            "sequence": 20,
             "name": "Repair the Environment",
             "description": "In the variation's VM and the project's containers there (ASS-390 AC1: whatever there blocks the blocked step — dependencies, containers, checkouts, caches, generated files, recorded test commands, stale branches — never a credential, uncommitted work saved aside first): repaired and the failing thing re-run to pass, the ticket resumes; else Blocked for Human with what was found and what to do (ASS-97). ASS-427: a fix every VM from the image would need too (a tool or package the image lacks, a cache or pulled image it should carry, a harness-written VM file) is not made here: vm-source true sends it to Repair the VM, which fixes the VM and its source",
             "vm": "running",
@@ -821,7 +855,7 @@
         },
         {
             "id": "repair-environment-on-host",
-            "sequence": 20,
+            "sequence": 21,
             "name": "Repair the Environment on the Host",
             "description": "The variation has no VM yet: only its own worktree, never the Mac's shared checkout or a credential; else Blocked for Human with what was found and what to do (ASS-97)",
             "action": {
@@ -858,7 +892,7 @@
         },
         {
             "id": "create-fix-ticket",
-            "sequence": 21,
+            "sequence": 22,
             "name": "Create the Fix Ticket",
             "description": "Where Classify said: the harness project's backlog, or the ticket's own project's ticket system (facts.js fixTicketIn). An empty key (ASS-316) skips fast-track-fix: there is no ticket to fast-track, and no reason to run it on the blocked ticket's own key",
             "action": {
@@ -891,7 +925,7 @@
         },
         {
             "id": "fast-track-fix",
-            "sequence": 22,
+            "sequence": 23,
             "name": "Fast-Track the Fix",
             "description": "ASS-306: a harness off-board fix ticket is marked fast-track and joined to the sprint at committed, so it is built at once instead of waiting in the backlog for grooming (agent.sh ticket:fast-track, host-side). Best-effort: a project issue in its own ticket system, one already in the sprint, or none raised is left alone, as is a harness fix when harness.json's fast-track-harness-fixes is false (ASS-393 AC1), and a failed join leaves the ticket off-board at Backlog with its mark — whatever happens, the fix is waited on as before",
             "action": {
@@ -917,7 +951,7 @@
         },
         {
             "id": "wait-on",
-            "sequence": 23,
+            "sequence": 24,
             "name": "Wait on the Fix",
             "description": "Record the fix ticket the blocked ticket waits on; none raised, or one no project claims, is Blocked for Human (AC7), its ai-feedback naming why (ASS-316: no-ticket-reason/no-ticket-why from create-fix-ticket's output, - when none)",
             "record-script-output": true,
@@ -944,7 +978,7 @@
         },
         {
             "id": "await-fix",
-            "sequence": 24,
+            "sequence": 25,
             "name": "Await the Fix",
             "description": "Wait until the fix ticket is Done and merged (or Done with a <KEY>: commit on its project's default branch, ASS-340, or Done after re-recording the blocked variation's own inputs since the wait began, ASS-342) — and, for a harness fix landed in code, loaded: its commits ancestors of the commit the running control started from (data/control-commit-<project>), else it waits for a harness restart, its Health saying so (ASS-393) — polling while it is not (exit 1, its waiting-exit-code: no failure, ASS-253); one closed unmerged is a failed attempt: Blocked again, afresh; nothing to wait on is Blocked for Human (AC7)",
             "record-script-output": true,
@@ -978,7 +1012,7 @@
         },
         {
             "id": "resume-step",
-            "sequence": 25,
+            "sequence": 26,
             "name": "Find Where to Resume",
             "description": "The fix landed: the step the ticket resumes at (ASS-343), recorded as the run's resume-at — the fix ticket's declared resume-at, else the earliest step its commits or the ticket's changed work files map to, else the step it blocked at. The parent's return takes it when it is a work step at or before the blocked one (engine.js whyNotResume), else returns to the blocked step as before; whatever the command's exit, the run is done",
             "record-script-output": true,
@@ -1005,7 +1039,7 @@
         },
         {
             "id": "await-rate-limit",
-            "sequence": 26,
+            "sequence": 27,
             "name": "Await Rate Limit",
             "description": "ASS-391: Classify said a Claude usage or rate limit blocked the ticket (HTTP 429, usage limit reached, an agent that died at 0 tokens on a limit), not the ticket. On the host, ticket:await-rate-limit reads the project's recorded limits (rate-limit.json, project:set-rate-limit). The subscription limited and the API key fallback available (the project's .claude-api, no API cap holding it, the API key not limited too): done at once (api-fallback), the ticket resumes where it was blocked and control's next dispatch pays by the API key. Otherwise it waits (exit 2, its waiting-exit-code: polled every 5 minutes, no failure counted) until the recorded reset, its Health \"Waiting for the rate limit to reset at <time> (no API fallback)\" — the ticket at Blocked, not Operator Needed — then done, the ticket resuming. Nothing recorded as holding: done at once (rate-limit-held false), counted by ticket:fix-attempts. A failure (1) matches no exit: tried again",
             "record-script-output": true,
@@ -1027,7 +1061,7 @@
         },
         {
             "id": "check-credentials",
-            "sequence": 27,
+            "sequence": 28,
             "name": "Check the Credentials",
             "description": "ASS-395 AC5: Classify said a missing or failing credential (a keychain item, a token, a login) blocks the ticket. A fresh project:check-credentials, on the host, records the project's credentials hold when it finds one; whatever its exit, Read the Credentials Hold follows",
             "action": {
@@ -1053,7 +1087,7 @@
         },
         {
             "id": "credentials-status",
-            "sequence": 28,
+            "sequence": 29,
             "name": "Read the Credentials Hold",
             "description": "ASS-395 AC5: held (project:credentials-status --fail-when-held, exit 3): the run is done and the ticket returns to its step; the hold stops the project's new dispatch until its credentials are fixed, and the project shows once in Operator Needed. Not held: the check cannot see this credential, so Explain the Unseen Credential hands the ticket to the operator",
             "record-script-output": true,
@@ -1080,7 +1114,7 @@
         },
         {
             "id": "credentials-unseen",
-            "sequence": 29,
+            "sequence": 30,
             "name": "Explain the Unseen Credential",
             "description": "ASS-395 AC5: the project not held, the credentials check cannot see the credential Classify named: ticket:credentials-unseen writes Classify's reasoning (and human-action) as the ai-feedback and logs it, for Blocked for Human",
             "record-script-output": true,
@@ -1107,7 +1141,7 @@
         },
         {
             "id": "repair-vm",
-            "sequence": 30,
+            "sequence": 31,
             "name": "Repair the VM and Its Source",
             "description": "ASS-427 AC1/AC2/AC5: a problem in the ticket's VM that can be fixed in place, on the host (its source is written on the Mac), confined as Repair Image is, the VM kept running for it: it makes the smallest fix in the ticket's VM (vm:run, a script file of its own run in that VM alone) and re-runs the failing check there; then the same change in its source, so every later VM has it — the golden image definition (vm:golden-write, queued while a build runs, AC3, and vm:golden-add-tool for a missing tool, so a build without it fails), or for VM setup the harness writes at start its non-secret declaration (vm:credentials-declare: a gitlab npm-registries scope → project id in ~/.harness/vm-credentials.json, applied to the ticket's VM at once; a secret is the operator's). Fixed (fixed true): Rebuild the Source in the Background, then Verify the Repaired Image — never waiting for a golden build. Not fixable in place (in-place false: the Lima template, kernel settings, no VM yet): today's path, Await the Golden Build and Repair Image (AC4). Else Blocked for Human with what it tried",
             "vm": "running",
@@ -1159,7 +1193,7 @@
         },
         {
             "id": "rebuild-source",
-            "sequence": 31,
+            "sequence": 32,
             "name": "Rebuild the Source in the Background",
             "description": "ASS-427 AC2/AC3: the fix written into the golden image definition is carried into a rebuild that nobody waits for (vm:golden-followup with the ticket, on the host, the VM kept running for Verify): no build running, the rebuild starts now (vm:build-golden-start, detached); one running, the definition change waits in golden-queue and control starts the rebuild once that build ends (one build per project at a time, golden-followup.js); the image current — a VM-setup fix needs no rebuild — nothing to build. The build's result (its tools check among its checks) is logged on the ticket when it ends (AC6). Whatever it exits, Verify the Repaired Image follows: the ticket never waits on it",
             "vm": "running",
@@ -1186,7 +1220,7 @@
         },
         {
             "id": "await-golden-build",
-            "sequence": 32,
+            "sequence": 33,
             "name": "Await the Golden Build",
             "description": "ASS-392 AC3: one golden rebuild of a project at a time. ASS-427 AC4: only on the path for what cannot be fixed in place (Classify's image, or Repair the VM's in-place false), where the ticket waits for the rebuild. Before Repair Image, and again whenever it found or started one, wait while the project's golden image is being built (vm:golden-wait: golden-build.lock held, or golden-build-run.json's build still going — the reading vm:build-golden-start refuses a second start on, whoever started it: control's golden rebuild ticket, the operator, another ticket's Repair Image), polling (exit 1, its waiting-exit-code: no failure counted); no build running (exit 0), Repair Image, which re-checks first whether the problem is still there; no golden-image definition (exit 2), Blocked for Human. Its max-visits bounds the builds one stay may wait for",
             "max-visits": 4,
@@ -1216,7 +1250,7 @@
         },
         {
             "id": "repair-image",
-            "sequence": 33,
+            "sequence": 34,
             "name": "Repair the Image",
             "description": "ASS-392 AC2: an image issue that cannot be fixed in the ticket's VM (ASS-427 AC4: the Lima template — cpus, memory, disk —, kernel settings, the image's build itself), on the host (the Blocked agents in the VM cannot rebuild images), confined as Troubleshoot on the Host is: it re-checks first whether the problem is still there (a build may have finished while it waited: gone, it rebuilds nothing), then may only start the project's registry (registry:up), edit its image definition in its golden-image folder (vm:golden-write, nothing outside it), rebuild the golden image (vm:build-golden-start, which never overlaps another build) and recreate the ticket's VM from the current image (vm:recreate, never losing work not on a remote) — nothing else on the Mac, never a credential. A build running, found or started (golden-building), waits at Await the Golden Build and comes back; fixed, Verify the Repaired Image; else Blocked for Human with what it tried",
             "action": {
@@ -1267,7 +1301,7 @@
         },
         {
             "id": "verify-image",
-            "sequence": 34,
+            "sequence": 35,
             "name": "Verify the Repaired Image",
             "description": "ASS-392 AC4, ASS-427 AC6: done when the failing check passes on the ticket's fixed VM (vm:image-recheck, on the host, the VM kept running for it: the blocked step's check, ticket:recheck-block as Check First runs it, passing there, exit 0) — the VM need not be a clone of the newest image, nor the image current: a rebuild started for the fix is checked by its own build (its tools check) and its result logged on the ticket (vm:golden-followup); the image's state and the VM's generation are logged with the outcome. No check of the harness's own to re-run (exit 2: an agent's step, or one that makes a VM), the repair's own run of it stands; else (exit 3, or the command failing) Blocked for Human with what was tried. Each outcome logged in the change log",
             "vm": "running",
@@ -1301,7 +1335,7 @@
         },
         {
             "id": "done",
-            "sequence": 35,
+            "sequence": 36,
             "name": "Done",
             "description": "Fixed, repaired, nothing wrong any more, or sent back to fix its own branch (ASS-384), passed on re-check, its fix merge request merged, or sent to wait for its dependency merge request (ASS-390): the parent follows return-to-state, or the run's resume-at where engine.js allows it, on the API key fallback or after its rate limit reset (ASS-391), or held by its project's credentials (ASS-395); or its VM fixed in place, its source fixed for later VMs in the background (ASS-427); or brought up to date with its base, or its taken numbered file renamed, the blocked check passing again (ASS-509)",
             "is-done": true,
@@ -1311,7 +1345,7 @@
         },
         {
             "id": "retry",
-            "sequence": 36,
+            "sequence": 37,
             "name": "Retry",
             "description": "The fix ticket was closed unmerged, a failed attempt: the parent goes round Blocked again, its attempts counted afresh",
             "is-done": true,
@@ -1321,7 +1355,7 @@
         },
         {
             "id": "blocked-for-human",
-            "sequence": 37,
+            "sequence": 38,
             "name": "Blocked for Human",
             "description": "No fix could be raised, waited on or made, or 3 fix attempts failed: the parent goes to Blocked for Human, the run's ai-feedback saying why",
             "is-done": true,

@@ -131,6 +131,8 @@ function analysisOf(run, transient, harness, project) {
       ...(a['numbered-file-taken'] ? [`Numbered file taken: ${a['numbered-file-taken']}`] : []),
       ...(a['failing-job'] ? [`Failing check: ${a['failing-repository'] ?? '?'} job ${a['failing-job']}${a['failing-assertion'] ? ` — ${a['failing-assertion']}` : ''}`] : []),
       ...(evidence.length ? ['Evidence:', ...evidence.map(e => `- ${e}`)] : ['Evidence: none recorded']),
+      // QA's own status and comment, when QA sent it back (ticket:qa-feedback), never only Blocked's On Hold.
+      ...(a['qa-status'] ? [`QA: moved it off In Testing to ${a['qa-status']}${a['qa-comment'] ? `, saying:\n${String(a['qa-comment']).split('\n').map(l => `    ${l}`).join('\n')}` : ', with no comment'}`] : []),
       // Check First's re-run of the failing check (ticket:recheck-block): its command, exit and last lines, the failure itself.
       ...(a.recheck?.command && a.recheck.exit !== 0 ? [`Check First re-ran \`${a.recheck.command}\`${a.recheck.at ? ` (${a.recheck.at})` : ''}: exit ${a.recheck.exit}${a.recheck.output ? `, its last lines:\n${String(a.recheck.output).split('\n').map(l => `    ${l}`).join('\n')}` : ''}`] : []),
       `Blocks: ${blocks(a['blocks-tickets']) || 'no ticket shown to be blocked'}`,
@@ -276,6 +278,8 @@ const ENDED = {
     : b['own-branch-fix'] === true && b['own-branch-source'] === 'behind-base' ? `its branch brought up to date with its base (${(b['caught-up'] ?? []).map(c => `${c.repository} ${c.branch}: ${c.status}`).join(', ') || '?'}), the blocked check re-run`
     : b['own-branch-fix'] === true && b['own-branch-source'] === 'numbered-file' ? `its numbered file renamed, its number taken (${(b.renumbered ?? []).map(r => `${r.file} → ${r['rename-to']}`).join(', ') || '?'}), the blocked check re-run`
     : b['own-branch-fix'] === true && b['own-branch-source'] === 'behind-base-conflict' ? `its base could not be brought in mechanically (${(b['caught-up'] ?? []).filter(c => c.status === 'conflict' || c.status === 'not-mechanical').map(c => `${c.repository} ${c.branch}`).join(', ') || 'a rename'}): sent back to do it, at ${b['resume-at'] ?? 'the step it blocked at'}`
+    // QA sent it back (ticket:qa-feedback): its failed acceptance criteria or tests, sent back to build.
+    : b['own-branch-fix'] === true && b['own-branch-source'] === 'qa' ? `QA sent it back (${b['qa-status'] ?? '?'}: ${String(b['qa-comment'] ?? '').split('\n')[0].slice(0, 120) || 'no comment'}): sent back to fix it, at ${b['resume-at'] ?? 'the step it blocked at'}`
     : b['own-branch-fix'] === true && b['own-branch-source'] === 'missing-change' ? `its own work lacked a change (${b['missing-change'] ?? '?'}): sent back to make it, at ${b['resume-at'] ?? 'the step it blocked at'}`
     : b['own-branch-fix'] === true ? `the failure was in its own branch (${b['failing-file'] ?? '?'}): sent back to fix it there, at ${b['resume-at'] ?? 'the step it blocked at'}` : b.remediated ? `repaired in place (${b['ai-feedback-short'] ?? 'no note'})` : b.key ? `fix ticket ${b.key} landed` : 'left Blocked'}, resumed — blocked again`,
   retry: b => `fix ticket ${b.key ?? '?'} closed unmerged`,
