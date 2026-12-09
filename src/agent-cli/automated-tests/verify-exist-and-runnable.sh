@@ -110,4 +110,11 @@ while IFS= read -r entry; do
   if [[ ${#restore[@]} -gt 0 ]]; then switch back "${restore[@]}"; restore=(); fi
 done < <(jq -c '.[]' <<< "$tests")
 [[ -z "$note" ]] || rm -f "$note"
-jq -nc --argjson n "$(jq length <<< "$tests")" '{ tests: $n, listed: $ARGS.positional }' --args "${listed[@]}"
+# The listed lines go to jq on stdin, one raw string each, never as --args:
+# a line starting with "-" (yq's "---" between two files' documents) would be
+# read as an option there, and jq would exit 2 on a check that passed.
+if [[ ${#listed[@]} -eq 0 ]]; then
+  jq -nc --argjson n "$(jq length <<< "$tests")" '{ tests: $n, listed: [] }'
+else
+  printf '%s\n' "${listed[@]}" | jq -Rnc --argjson n "$(jq length <<< "$tests")" '{ tests: $n, listed: [inputs] }'
+fi

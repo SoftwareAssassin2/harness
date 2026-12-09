@@ -330,6 +330,12 @@ test('automated-tests:verify-exist-and-runnable names a list command that compil
   assert.equal(existsSync(note), false);
 });
 
+// A listed line that starts with "-" (yq prints "---" between two files' documents) is a name like any other, never an option to jq.
+test('automated-tests:verify-exist-and-runnable keeps a listed line starting with "-", such as yq\'s "---" between files, and passes', async () => {
+  const f = await withTests([{ list: 'printf "first\\n---\\nsecond\\n-x\\n"', run: 'exit 1' }]);
+  assert.deepEqual(JSON.parse((await f.agent('automated-tests:verify-exist-and-runnable', 'p', 'ABC-3', 'A')).stdout), { tests: 1, listed: ['first', '---', 'second', '-x'] });
+});
+
 // ASS-498: two merge requests in one repository — an entry's "merge-request": <id> has its list command run with that MR's branch checked out.
 const HEAD = f => git(f.worktree, 'rev-parse', '--abbrev-ref', 'HEAD');
 
