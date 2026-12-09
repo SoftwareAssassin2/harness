@@ -310,6 +310,34 @@ test('ASS-474: no loop — the step reached never ran out of visits — re-check
   assert.match(t.log(), /Not resumed: a loop\. build\/generate ran out of visits \(5 of 5\).*The step that kept failing is not re-checked: .*On to Troubleshoot\./);
 });
 
+// An agent's step that loops on its own exit check (Generate Automated Tests: turn complete and
+// automated-tests:verify-exist-and-runnable failing sends it back to itself) has that check re-run by Check First, so its
+// error reaches the change log and Troubleshoot: control ran it as a script-succeeds condition and kept only its yes or no.
+test('a loop whose failing step is an agent\'s looping on its script-succeeds exit check re-runs that check for its output, exit 3 on to Troubleshoot; two different checks are none to re-run', async () => {
+  const s = loopSetup();
+  const failingCheck = './agent.sh ticket:set-paused {project} {ticket} Z false';
+  const exits = check => [
+    { condition: { all: [{ 'turn-complete': true }, { 'script-succeeds': check }] }, 'move-to-state': 'refresh' },
+    { condition: { all: [{ 'turn-complete': true }, { not: { 'script-succeeds': check } }] }, 'move-to-state': 'generate' },
+  ];
+  edit(s.at('engines', 'sub-build', 'state-engine.json'), e => { e.steps[0]['exit-events'] = exits(failingCheck); });
+  const c = (from, to, sub) => ({ 'state-engine': 'dev', 'from-state': from, 'to-state': to, timestamp: '2026-11-12T09:00:00Z', 'agent-dispatch-log': [], ...(sub ? { 'sub-state-change': sub } : {}) });
+  const sb = (from, to) => c('build', 'build', { 'state-engine': 'sub-build', 'from-state': from, 'to-state': to });
+  const looped = [c('plan', 'build'), sb(null, 'generate'), sb('generate', 'generate'), sb('generate', 'generate'), sb('generate', 'generate'), sb('generate', 'generate'), sb('generate', 'blocked'), c('build', 'blocked')];
+  s.setVariation({ 'state-changes': looped });
+  const r = await outcome(s.agent('ticket:recheck-block', 'p', 'ABC-3', 'A'));
+  assert.equal(r.code, 3, r.stderr);
+  assert.deepEqual([r.out.loop['failing-step'], r.out.rechecked, r.out.recheck.at, r.out.recheck.command, r.out.recheck.exit], ['build/generate', true, 'build/generate', './agent.sh ticket:set-paused p ABC-3 Z false', 1]);
+  assert.match(r.out.recheck.output, /Z/, 'the check\'s own error, for Troubleshoot');
+  assert.match(s.log(), /Re-ran `\.\/agent\.sh ticket:set-paused p ABC-3 Z false` \(the step that kept failing, build\/generate\): it still fails \(exit 1\)\. On to Troubleshoot\. Its last lines:/);
+  // Two different checks: which one failed is not known, so none is re-run.
+  edit(s.at('engines', 'sub-build', 'state-engine.json'), e => { e.steps[0]['exit-events'] = [...exits(failingCheck).slice(0, 1), ...exits('./agent.sh ticket:set-paused {project} {ticket} {variation} false').slice(1)]; });
+  const two = await outcome(s.agent('ticket:recheck-block', 'p', 'ABC-3', 'A'));
+  assert.equal(two.code, 3, two.stderr);
+  assert.equal(two.out.rechecked, false);
+  assert.match(two.out['recheck-why'], /more than one check/);
+});
+
 test('ASS-474: ticket:fix-attempts counts a loop Troubleshoot found nothing to fix in (resumed) as an attempt, so a loop reaches the operator after 3, saying so; the block history names the loop', async () => {
   const s = setup();
   const top = (from, to) => ({ 'state-engine': 'dev', 'from-state': from, 'to-state': to });

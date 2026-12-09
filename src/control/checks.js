@@ -33,7 +33,8 @@ const commandKey = (argv, vm) => JSON.stringify([vm ?? null, ...argv]);
 // evaluation, or undefined while it runs (started here when it is not; see
 // the module comment). `who` names the ticket and variation in its logs. A
 // ctx.succeeds that answers at once (a test's) is answered at once.
-export function askCheck(ctx, evaluation, argv, vm, who) {
+// onFail, given, is handed a failing command's { exit, output } (cli.js scriptSucceeds).
+export function askCheck(ctx, evaluation, argv, vm, who, onFail) {
   const memory = (ctx.memory ??= {}), checks = (memory.checks ??= new Map()), checking = (memory.checking ??= new Map());
   const key = commandKey(argv, vm), mine = checks.get(evaluation);
   if (mine?.results.has(key)) return mine.results.get(key);
@@ -48,7 +49,7 @@ export function askCheck(ctx, evaluation, argv, vm, who) {
     return ok === true;
   };
   let answer;
-  try { answer = ctx.succeeds(argv, vm, who); } catch (error) { ctx.log('error', `script-succeeds check ${argv.join(' ')} (${who}): ${error.message}`); return keep(false); }
+  try { answer = ctx.succeeds(argv, vm, who, onFail); } catch (error) { ctx.log('error', `script-succeeds check ${argv.join(' ')} (${who}): ${error.message}`); return keep(false); }
   if (typeof answer?.then !== 'function') return keep(answer);
   const done = answer.then(keep, error => { ctx.log('error', `script-succeeds check ${argv.join(' ')} (${who}): ${error.message}`); keep(false); })
     .finally(() => checking.delete(key));

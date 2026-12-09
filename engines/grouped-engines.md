@@ -954,6 +954,27 @@ resuming the ticket into the same loop. The loop is kept with the run in
 with nothing to fix counts as a fix attempt (`loops`). Verify the Repaired
 Image re-checks the failing step too, its pass the repair's proof.
 
+An exit check's failure reaches Blocked's agents. A step whose exits ask a
+`script-succeeds` check (Generate Automated Tests and
+`automated-tests:verify-exist-and-runnable`) loops while it fails, and control
+used to keep only its no (the output went nowhere), so the troubleshooter
+could not tell why and handed the operator "run it yourself". Now:
+- Control keeps each failing check's exit and last lines on the variation,
+  `check-failures` (by filled command, with when; the same failure written
+  once). Blocked's `{problem}` says those recorded before the block ("Exit
+  checks that failed before this block", facts.js `checkFailures`).
+- Check First, for a loop whose failing step is an agent's step with one
+  `script-succeeds` exit check, re-runs that check (on the host, the VM kept
+  running, on the ticket's branches) for its output: its last lines go in the
+  change log and the run's `recheck`, said in `{problem}` ("Check First
+  re-ran …"). Two different checks are none to re-run.
+- The host troubleshooter is told never to run `limactl` itself (its sandbox
+  blocks it), but to re-run the failing check as a bare `agent.sh` line, or a
+  read-only script through `vm:run`. Control also hands every command and
+  agent it runs `LIMA_HOME` as resolved (harness.local.json's `lima-home`),
+  and `lima-home.bash` finds itself when sourced from zsh, so a shell's
+  `lima_home` no longer reads Lima's default folder.
+
 Repair Environment fixes whatever blocks the ticket within its scope (ASS-390
 AC1): in the ticket's VM (or, before it is set up, its own host worktree) —
 dependencies, containers, checkouts, caches, generated files, recorded test

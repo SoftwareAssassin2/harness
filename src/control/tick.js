@@ -162,7 +162,7 @@ export function createContext({ root, env = process.env, command, log = () => {}
   ctx.script = (argv, vm, env) => timeHere(ctx.tickTimes, `script ${commandName(argv)}`, () => runScript(ctx, argv, vm, env));
   // ASS-493: a promise, run in the background (checks.js) and not awaited by the tick, so — ASS-494's rule — started
   // untimed: a slow check shows as its 'script' duration line, not in the tick's timings.
-  ctx.succeeds = (argv, vm, who) => untimed(() => scriptSucceeds(ctx, argv, vm, who));
+  ctx.succeeds = (argv, vm, who, onFail) => untimed(() => scriptSucceeds(ctx, argv, vm, who, onFail));
   // ASS-457/458: a load that fails — an fs error or a file that will not
   // parse, even read again (read.js readJson) — is the data failing to read:
   // marked (error.dataTrouble) and kept for the tick (ctx.trouble), which then
