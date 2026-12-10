@@ -133,3 +133,33 @@ test('merge-request:solution-heads refuses a bad usage; agents cannot write its 
   writeFileSync(join(g.dir, 'staged.json'), '{}');
   await assert.rejects(run(AGENT, ['work:write', 'p', 'ABC-5', 'A', 'solution-heads.json', join(g.dir, 'staged.json')], { env: { ...process.env, PROJECTS_DIR: g.dir } }), /the harness's own/);
 });
+
+test('no-op send-back guard: a send-back fixed in the recorded tests or the steps to test, nothing pushed, is a change; the change log alone is not', async () => {
+  const g = await guarded();
+  writeFileSync(g.work('automated-tests-A.json'), JSON.stringify([{ name: 'report totals', run: 'npm test -- test/reports/' }]));
+  g.changes(SENT_BACK);
+  const noted = await g.heads('record', RUN);
+  assert.equal(noted.code, 0, noted.err);
+  assert.match(noted.out.files['automated-tests-A.json'], /^[0-9a-f]{64}$/);
+  assert.equal(noted.out.files['steps-to-test-A.md'], null);
+  g.changes([...SENT_BACK, ['note-send-back', 'generate-solution', '2026-01-01T11:00:05Z'], ['generate-solution', 'check-solution-change']]);
+  // Only the change log written ("no code change"): still no change.
+  writeFileSync(g.work('change-log-A.md'), 'No code change.\n');
+  assert.equal((await g.heads('compare', RUN)).out.changed, false);
+  // The recorded run command's path filter corrected, nothing pushed: a change, the file named.
+  writeFileSync(g.work('automated-tests-A.json'), JSON.stringify([{ name: 'report totals', run: 'npm test -- test/report/' }]));
+  const fixed = await g.heads('compare', RUN);
+  assert.equal(fixed.code, 0, fixed.err);
+  assert.equal(fixed.out.changed, true);
+  assert.deepEqual(fixed.out['files-changed'], ['automated-tests-A.json']);
+  assert.equal(fixed.out['ai-feedback-short'], undefined);
+  // Steps to test written where there were none: a change too.
+  await g.heads('record', RUN);
+  writeFileSync(g.work('steps-to-test-A.md'), '1. Open the report.\n');
+  assert.deepEqual((await g.heads('compare', RUN)).out['files-changed'], ['steps-to-test-A.md']);
+  // A record written before files were hashed compares the heads alone.
+  const old = JSON.parse(readFileSync(g.work('solution-heads-A.json'), 'utf8'));
+  delete old.files;
+  writeFileSync(g.work('solution-heads-A.json'), JSON.stringify(old));
+  assert.equal((await g.heads('compare', RUN)).out.changed, false);
+});

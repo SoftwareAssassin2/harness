@@ -84,7 +84,7 @@
             "id": "note-send-back",
             "sequence": 3,
             "name": "Note the Send-Back",
-            "description": "Every send-back to Generate Solution with a failure on file (Check Numbered Files, Automated Testing, CI Checks, Code Review, Security Review) passes here: the heads of the ticket's merge requests are recorded as they are now (merge-request:solution-heads record, the work folder's solution-heads-<variation>.json), for Check the Solution Changed. A forge read that fails records none, and the guard then assumes a change; every exit goes on to Generate Solution, which is told who sent it back and why. Its max-visits is never the one reached: Generate Solution, visited once more, reaches its own first",
+            "description": "Every send-back to Generate Solution with a failure on file (Check Numbered Files, Automated Testing, CI Checks, Code Review, Security Review) passes here: the heads of the ticket's merge requests are recorded as they are now, with a hash of each work file a send-back may be fixed in without a push (the variation's recorded tests, automated-tests-<variation>.json, and steps-to-test-<variation>.md) (merge-request:solution-heads record, the work folder's solution-heads-<variation>.json), for Check the Solution Changed. A forge read that fails records none, and the guard then assumes a change; every exit goes on to Generate Solution, which is told who sent it back and why. Its max-visits is never the one reached: Generate Solution, visited once more, reaches its own first",
             "max-visits": 5,
             "on-max-visits": "blocked",
             "action": {
@@ -129,7 +129,7 @@
             "sequence": 5,
             "name": "Check the Solution Changed",
             "vm": "stopped",
-            "description": "The no-op send-back guard: Generate Solution entered through Note the Send-Back that moved no merge request's head (none pushed, none created) goes to Blocked at once, the failure it was sent back with the variation's feedback and a change-log entry (merge-request:solution-heads compare: changed false), instead of round the loop again until a max-visits cap. A first entry, an entry not through a send-back, no heads recorded, or a forge read that fails (exit 1) counts as a change: on to Await Sequential Merge. A forge read, so its VM is stopped here, as at Await Sequential Merge next (ASS-418)",
+            "description": "The no-op send-back guard: Generate Solution entered through Note the Send-Back that moved no merge request's head (none pushed, none created) and changed neither its recorded tests (automated-tests-<variation>.json: a wrong run command or path filter is fixed there, with nothing pushed) nor its steps-to-test-<variation>.md goes to Blocked at once, the failure it was sent back with the variation's feedback and a change-log entry (merge-request:solution-heads compare: changed false), instead of round the loop again until a max-visits cap. A first entry, an entry not through a send-back, no heads recorded, or a forge read that fails (exit 1) counts as a change: on to Await Sequential Merge. A forge read, so its VM is stopped here, as at Await Sequential Merge next (ASS-418)",
             "record-script-output": true,
             "action": {
                 "type": "script",

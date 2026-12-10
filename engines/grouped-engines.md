@@ -145,15 +145,20 @@ Generate Solution is told why it was sent back, and a send-back that changes
 nothing ends Build at Blocked at once. Check Numbered Files, Automated
 Testing, CI Checks, Code Review and Security Review send it back through Note
 the Send-Back (`merge-request:solution-heads … record {run}`), which records
-the ticket's merge requests' heads in `solution-heads-<variation>.json`.
-Control then fills the prompt's `{sent-back}` (`src/control/sent-back.js`):
+the ticket's merge requests' heads in `solution-heads-<variation>.json`,
+with a hash of each work file a send-back may be fixed in without a push:
+the recorded tests (`automated-tests-<variation>.json`, whose run commands
+and path filters `automated-tests:record` rewrites) and
+`steps-to-test-<variation>.md`. Control then fills the prompt's `{sent-back}` (`src/control/sent-back.js`):
 the step that sent it back and the failure itself, read from that step's
 work file — the ✗ checks and their failing lines from
 `ci-checks-results-<variation>.md` or `automated-test-results-<variation>.md`,
 the files to renumber from `numbered-files-check-<variation>.md`, or the
 review's findings (`is-approved: false`) — at most 4 KB. On a first entry it
 is empty. After the turn, Check the Solution Changed (`… compare {run}`) sends
-a send-back whose heads did not move (none pushed, none created) to Blocked,
+a send-back whose heads did not move (none pushed, none created) and whose
+recorded tests and steps to test are as they were to Blocked (the change log
+alone is no change),
 the failure as the variation's feedback and in `change-log-<variation>.md`,
 rather than round the loop to a max-visits cap. A first entry, no usable
 record, or a forge read that fails goes on to Await Sequential Merge as
