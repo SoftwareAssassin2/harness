@@ -2793,6 +2793,13 @@ as waiting (`auto-merge`), so a red one needing the operator doesn't loop
 through no-op rounds. A new head, or a resolve or retry, sends it again; a
 reply alone does not (ASS-523: `merge-request:reply` no longer sets
 `feedback-acted`, so a round that only replied is also a no-op round).
+The failed pipeline it was sent for is recorded beside the head
+(`build-failed-pipeline`: GitLab's pipeline `id` and `created-at`, GitHub's
+failed `runs` and latest start; `MR_PIPELINE` in `merge-requests.bash`), and
+`merge-request:await-dependencies` records it at its round's start too. Another
+failed pipeline at the same head (a retry's, finishing after the round ended)
+is one no agent has seen: it is sent once more, then polled (or the
+operator's) as before. A row recorded before the pipeline was is held as before.
 
 ASS-523: one so polled whose open threads are each answered by the harness
 last, with a failed job beyond the review gate (`mr_reviewer_held` gives
@@ -2803,7 +2810,12 @@ check adds `"operator-needed": true`, `needs-operator` (`id`, `key`, `url`,
 open blocking questions, and no `approval-wait-expired`. grouped-merge's check
 sends it to `blocked-for-human`, ahead of `approval-wait-expired`; a project's
 own Release adds the same exit to its Team Code Review, as
-`test/fixtures/engines/grouped-release-example` does.
+`test/fixtures/engines/grouped-release-example` does. One that doesn't (written
+before ASS-523) is not left polling it for good: a script step whose output
+says `operator-needed`, none of its own exits matching, takes control's implied
+exit to its engine's `blocked-for-human` (`OPERATOR_NEEDED_EXIT` in
+`src/control/engine.js`), its output kept on the run so the feedback becomes
+the variation's, and the ticket is Operator Needed with Resolved.
 
 A re-arm after a push spends no Ensure Auto-Merge visit (ASS-518). A merge
 train aborts auto-merge on every push to the source branch, so a reviewer's

@@ -49,11 +49,14 @@ set -euo pipefail
 #   "build-pending": [{ "id", "key", "why": "dependency-unmerged" | "re-run" | "sent-unchanged" }]
 #
 # ASS-513, as merge-request:await-dependencies since ASS-505: a build-failed one is sent to Address Merge Request
-# Feedback once per head — the head it was reported at recorded on its row (build-failed-head). Seen again at that
-# head, its checked-head unchanged and nothing acted on (feedback-acted not true), it is polled, not sent again:
-# held back as "sent-unchanged" and counted as waiting (auto-merge), so a red one needing the operator cannot loop
-# through no-op feedback rounds. A new head, or a resolve or retry (feedback-acted), sends it again; a reply alone
-# does not (ASS-523).
+# Feedback once per head — the head it was reported at recorded on its row (build-failed-head), with the failed
+# pipeline (build-failed-pipeline: GitLab's pipeline id and created-at, GitHub's failed runs and latest start;
+# MR_PIPELINE). Seen again at that head and pipeline, its checked-head unchanged and nothing acted on (feedback-acted
+# not true), it is polled, not sent again: held back as "sent-unchanged" and counted as waiting (auto-merge), so a red
+# one needing the operator cannot loop through no-op feedback rounds. A new head, or a resolve or retry
+# (feedback-acted), sends it again; a reply alone does not (ASS-523). So does another failed pipeline at the same head
+# — one that failed after the round ended, a retry's say — once: no agent has seen it (a row recorded before the
+# pipeline was, none, is held as before).
 #
 # ASS-523: one so held whose open threads are each answered by us last, with a failed job beyond the review gate
 # (mr_reviewer_held's beyond-gate; its first send keeps open-threads and build-failed, as ASS-508), is not sent
@@ -64,7 +67,8 @@ set -euo pipefail
 #   "ai-feedback-long": "…each with its url, failed jobs and threads, the ticket's open blocking questions, what to do"
 #
 # for grouped-merge's check exit to Blocked for Human (Operator Needed), the feedback becoming the variation's; no
-# approval-wait-expired beside it. With --only the same, its feedback the output's.
+# approval-wait-expired beside it. A Release with no exit for it takes control's implied one there (engine.js
+# OPERATOR_NEEDED_EXIT), so it is never polled for good. With --only the same, its feedback the output's.
 #
 # ASS-518: a merge train's auto-merge is cancelled by every push to the source
 # branch. With nothing needing attention and auto-merge false, when every Open
@@ -212,24 +216,28 @@ while IFS=$'\t' read -r i why merged; do
   fi
   pending="$(jq -c --argjson i "$i" --arg why "$why" --argjson mrs "$MRS" '. + [{ i: $i, id: $mrs[$i].id, key: $mrs[$i].key, why: $why }]' <<< "$pending")"
 done < <(jq -r '.[] | [.i, .why, (.merged // "")] | @tsv' <<< "$held")
-# ASS-513: one sent already at this head (build-failed-head), its checked-head unchanged and nothing acted on, is polled.
-pending="$(jq -c --argjson views "$VIEWS" --argjson only "$ONLY" --argjson pending "$pending" "$MR_ONLY"'
+# ASS-513: one sent already at this head (build-failed-head), its checked-head unchanged and nothing acted on, is polled —
+# unless its failed pipeline is not the one it was sent for (build-failed-pipeline, MR_PIPELINE): a failure first seen
+# after the round (a retry's new pipeline, say) is one no agent has seen, so it is sent once more. A row sent before the
+# pipeline was recorded (none) is held as before.
+pending="$(jq -c --argjson views "$VIEWS" --argjson only "$ONLY" --argjson pending "$pending" "$MR_ONLY$MR_PIPELINE"'
   $pending + [range(length) as $i | .[$i] as $m | $views[$i] as $v
     | select($m.status == "Open" and ($m | in_set($only)) and $v != null and $v.head != null and any($v.reasons[]; . == "build-failed")
-        and $m["checked-head"] == $v.head and $m["feedback-acted"] != true and $m["build-failed-head"] == $v.head and (any($pending[]; .i == $i) | not))
+        and $m["checked-head"] == $v.head and $m["feedback-acted"] != true and $m["build-failed-head"] == $v.head
+        and ($m["build-failed-pipeline"] == null or $m["build-failed-pipeline"] == ($v | pipeline_seen)) and (any($pending[]; .i == $i) | not))
     | { i: $i, id: $m.id, key: $m.key, why: "sent-unchanged" }]' <<< "$prior")"
 # ASS-523: one so polled whose threads we answered last (held-threads: a job beyond the review gate failed) has nothing
 # left for an agent: open-threads dropped, it needs the operator (operator-needed below), not another round.
 VIEWS="$(jq -c --argjson pending "$pending" 'reduce ($pending[] | select(.why == "sent-unchanged") | .i) as $i (.;
   if .[$i]["held-threads"] != null then .[$i] |= (.reasons -= ["open-threads"] | .["needs-operator"] = true) else . end)' <<< "$VIEWS")"
-# Each one reported build-failed records the head it was sent at.
+# Each one reported build-failed records the head and the failed pipeline it was sent at.
 while IFS=$'\t' read -r i fields; do
   set_merge_request "$command" "$project" "$key" "$variation" "$i" "$fields"
-done < <(jq -r --argjson views "$VIEWS" --argjson only "$ONLY" --argjson pending "$pending" "$MR_ONLY"'
+done < <(jq -r --argjson views "$VIEWS" --argjson only "$ONLY" --argjson pending "$pending" "$MR_ONLY$MR_PIPELINE"'
   range(length) as $i | .[$i] as $m | $views[$i] as $v
   | select($m.status == "Open" and ($m | in_set($only)) and $v != null and $v.head != null and any($v.reasons[]; . == "build-failed")
-      and (any($pending[]; .i == $i) | not) and $m["build-failed-head"] != $v.head)
-  | [$i, ({ "build-failed-head": $v.head } | tojson)] | @tsv' <<< "$MRS")
+      and (any($pending[]; .i == $i) | not) and ($m["build-failed-head"] != $v.head or $m["build-failed-pipeline"] != ($v | pipeline_seen)))
+  | [$i, ({ "build-failed-head": $v.head, "build-failed-pipeline": ($v | pipeline_seen) } | tojson)] | @tsv' <<< "$MRS")
 
 # The approval wait (ASS-351): each Open one set to auto-merge with nothing of its own to act on has
 # waited since its approval-wait-since, recorded the first time it is seen so and cleared once it is not.

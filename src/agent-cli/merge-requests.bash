@@ -68,6 +68,12 @@ MR_DEPS='def done: .status | IN("Merged", "Closed");
 MR_TIME='def epoch: capture("^(?<t>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\\.[0-9]+)?(?<z>.*)$") as $c
   | ($c.t + "Z" | fromdateiso8601) - ($c.z | if test("^[+-][0-9]{2}:?[0-9]{2}$") then (.[1:3] | tonumber) * 3600 + (.[-2:] | tonumber) * 60 | if $c.z[0:1] == "-" then -. else . end else 0 end);'
 
+# MR_PIPELINE — pipeline_seen: which failed pipeline a view (mr_view) shows, so a failure sent to Address Merge
+# Request Feedback can be told from one the agent never saw (recorded on the row as build-failed-pipeline when
+# sent): on GitLab its head pipeline's id and created-at (a new merge request pipeline, a retry's, has another id);
+# on GitHub its failed checks' workflow runs and latest start (a re-run starts later). null when the view has none.
+MR_PIPELINE='def pipeline_seen: .pipeline // null | if . == null then null else { id, "created-at", runs } | with_entries(select(.value != null)) end;'
+
 # refresh_merge_requests reads every created merge request's live state from
 # its forge and records it by id, deterministically: status Open, Merged or
 # Closed as the forge says, but never Merged or Closed back to Open (MR_ROW); each planned one not yet Merged or Closed gets
