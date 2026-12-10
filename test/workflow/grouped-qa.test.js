@@ -16,25 +16,35 @@ const engines = loadEngines();
 // A ticket walked from the example's qa step, the ticket system at `status` while QA Testing waits.
 const fromQa = status => walk(engines, 'example-development-grouped', { from: 'qa', stop: ['blocked', 'blocked-for-human'], answers: { 'grouped-qa/qa-testing': { ticketSystemStatus: status } } });
 
-test('ASS-282 AC1: qa-testing has an exit on any status but Done (and In Testing, its in-progress pairing) to blocked, after its Done exit', () => {
+test('ASS-282 AC1: qa-testing has an exit on any status but Done (and In Testing, its in-progress pairing) towards blocked — through Confirm QA\'s Status, which reads the status live first — after its Done exit', () => {
   const exits = JSON.parse(readFileSync(join(ROOT, 'engines', 'grouped-qa', 'state-engine.json'), 'utf8')).steps.find(s => s.id === 'qa-testing')['exit-events'];
   assert.deepEqual(exits[0], { condition: { 'ticket-system-status': 'Done' }, 'move-to-state': 'done' }, 'the Done exit stays first');
-  const parked = exits.find(e => e['move-to-state'] === 'blocked');
+  const parked = exits.find(e => e['move-to-state'] === 'confirm-qa-status');
   assert.ok(parked, JSON.stringify(exits));
   assert.ok(JSON.stringify(parked.condition).includes('"not":{"ticket-system-status":"Done"}'), JSON.stringify(parked.condition));
   assert.deepEqual(validateStateEngine(JSON.parse(readFileSync(join(ROOT, 'engines', 'grouped-qa', 'state-engine.json'), 'utf8')), ROOT, 'grouped-qa'), []);
 });
 
-test('ASS-282 AC2: at qa/qa-testing with the ticket system On Hold, grouped-qa ends at blocked and the parent qa moves to blocked', () => {
+test('ASS-282 AC2: at qa/qa-testing with the ticket system On Hold, confirmed by the ticket system, grouped-qa ends at blocked and the parent qa moves to blocked', () => {
   const { trail, end, rests } = fromQa('On Hold');
-  assert.deepEqual(trail, ['example-development-grouped/qa', 'grouped-qa/qa-testing', 'grouped-qa/blocked', 'example-development-grouped/blocked']);
+  assert.deepEqual(trail, ['example-development-grouped/qa', 'grouped-qa/qa-testing', 'grouped-qa/confirm-qa-status', 'grouped-qa/blocked', 'example-development-grouped/blocked']);
   assert.equal(end, 'blocked');
   assert.equal(rests, false);
 });
 
+test('Confirm QA\'s Status: the ticket system still In Testing (the copy was stale) sends the ticket back to wait at QA Testing; Done, to done', () => {
+  const stale = walk(engines, 'example-development-grouped', { from: 'qa', stop: ['blocked', 'blocked-for-human'], answers: {
+    'grouped-qa/qa-testing': [{ ticketSystemStatus: 'In Review' }, { ticketSystemStatus: 'In Testing' }], 'grouped-qa/confirm-qa-status': { exitCode: 3, scriptOutput: { status: 'In Testing' } } } });
+  assert.deepEqual(stale.trail, ['example-development-grouped/qa', 'grouped-qa/qa-testing', 'grouped-qa/confirm-qa-status', 'grouped-qa/qa-testing']);
+  assert.deepEqual([stale.end, stale.rests], ['qa-testing', true], 'waiting again');
+  const done = walk(engines, 'example-development-grouped', { from: 'qa', answers: {
+    'grouped-qa/qa-testing': { ticketSystemStatus: 'In Review' }, 'grouped-qa/confirm-qa-status': { exitCode: 0, scriptOutput: { status: 'Done' } } } });
+  assert.deepEqual(done.trail.slice(-2), ['grouped-qa/done', 'example-development-grouped/done']);
+});
+
 test('ASS-282 AC2: any other non-Done status QA sets blocks the same way', () => {
   for (const status of ['On Hold', 'In Progress', 'To Do', 'Backlog', 'In Review', 'Blocked', 'Won\'t Do']) {
-    assert.deepEqual(fromQa(status).trail.slice(-2), ['grouped-qa/blocked', 'example-development-grouped/blocked'], status);
+    assert.deepEqual(fromQa(status).trail.slice(-3), ['grouped-qa/confirm-qa-status', 'grouped-qa/blocked', 'example-development-grouped/blocked'], status);
   }
 });
 

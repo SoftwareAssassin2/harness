@@ -19,11 +19,11 @@ rollback.
 | Review | `grouped-review` | Explain the Change, Risk Assessment, AI Token Expense Check, Payment Gate, Variation Selection |
 | Release (harness) | `grouped-release-harness` | Merge Pull Request, Update the Harness, Request a Restart, Await the Restart |
 | Release (a project's own) | its own release engine | e.g. Take out of Draft Mode, Team Code Review, Address Merge Request Feedback, Ensure Auto-Merge |
-| QA (a project's own) | `grouped-qa` | QA Testing |
+| QA (a project's own) | `grouped-qa` | QA Testing, Confirm QA's Status |
 | Done | (plain step) | |
 
-`grouped-qa`'s QA Testing step, and a project's own top-level QA step, set
-`"is-qa": true` (ASS-401; any step may, true or false). The sprint grid draws
+`grouped-qa`'s QA Testing and Confirm QA's Status steps, and a project's own
+top-level QA step, set `"is-qa": true` (ASS-401; any step may, true or false). The sprint grid draws
 a solid purple line, "in progress ↓ · ↑ in QA", under the last row whose
 variation's status chain is, at any level, at such a step, when other rows
 follow; the green Done line over QA rows reads "in QA ↓ · ↑ done". Nothing
@@ -949,12 +949,47 @@ counting the attempts:
   counts restarted, and the ticket system follows Build's paired status. It
   counts as a fix attempt, so a ticket QA fails three times reaches the
   operator.
+  A QA status of In Testing (the QA step's visits ran out) with such a
+  comment goes back to Build too: a QA block whose comment reports failures
+  is never handed back to QA Testing.
 - No comment, or one that waits on an account, access, another ticket or a
   person, or reports no failure (exit 4): Blocked for Human, its feedback
-  QA's status and comment.
-- Any other block, or a QA status of Done or In Testing (the QA step's visits
-  ran out) (exit 3): Check First, as before. Blocked's `{problem}` names QA's
+  QA's status and comment. Also exit 4 (`qa-set-failed`) when the harness's
+  own move to In Testing was refused since the ticket entered QA
+  (`ticket-system-status-failed`, below): QA never had the ticket.
+- Any other block, or a QA status of Done, or In Testing with no failure
+  reported (exit 3): Check First, as before. Blocked's `{problem}` names QA's
   status and comment whenever the run has them.
+
+QA Testing confirms the status before it blocks. The sprint's
+`ticket-system-status` is a copy, and it has said a status QA never set:
+- `acli jira workitem transition` exits 0 on a transition it could not make
+  (it prints "✗ Failure"; with `--json`, `successCount: 0`), so the harness's
+  move to In Testing was taken as made, the downloader then synced the
+  status Jira really had, and QA Testing read it as QA's. Now
+  `ticket:set-ticket-system-status` reads the JSON, tries once more, and
+  reads the issue's status live (`jira_status`) before calling it failed;
+  refused, it puts the sprint's status and stamp back as they were and keeps
+  `ticket-system-status-failed { status, at, error }` (cleared by a later
+  set of that status that takes), and exits 2. A move whose paired status is
+  refused still stands: `sync_paired_status` says "ticket system status →
+  <status> failed: <why>", which control logs.
+- A downloader list read while the harness's transition ran (most of a
+  minute, at times) held the old status, and its `fetched-at` was after the
+  `ticket-system-status-at` stamped before the transition, so `ticket:sync`
+  took the old status back. The stamp is now taken again once the
+  transition has landed.
+- And before QA Testing's exit is read as QA's, Confirm QA's Status
+  (`confirm-qa-status`, `ticket:refresh-ticket-system-status … {variation}
+  In Testing`, on the host, `is-qa`) reads the status live from Jira and
+  corrects the copy. Still In Testing (exit 3): back to QA Testing to wait,
+  cause `no-op-round`, so no visit is spent. Done: done. Not In Testing, and
+  the harness's own move to In Testing refused since the variation entered
+  QA: that move is tried again, taken (exit 3) or refused (exit 5, to
+  blocked, which Read QA's Feedback hands to the operator). Otherwise, or the
+  status unreadable: blocked, QA's move. A variation at an `is-qa` step
+  beneath its top level is in no gap (`answersGap`), so gap resolution never
+  takes the status the step is checking.
 
 Blocked checks first (ASS-390 AC4). After counting its attempts and before
 any agent is dispatched, Check First (`check-first`, `ticket:recheck-block`,

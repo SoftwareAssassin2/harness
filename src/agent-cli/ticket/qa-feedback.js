@@ -49,7 +49,7 @@ const quarantine = (engine, id) => { const s = stepOf(engine, id); return s != n
 const deepest = c => { let s = c; while (s?.['sub-state-change']) s = s['sub-state-change']; return s; };
 const time = t => { const n = Date.parse(t ?? ''); return Number.isNaN(n) ? null : n; };
 
-export function qaFeedback({ variation = {}, status = null, engine: name, engineFiles = [], comments = {} } = {}) {
+export function qaFeedback({ variation = {}, status = null, engine: name, engineFiles = [], comments = {}, failed = null } = {}) {
   const all = engines(engineFiles), top = all[name];
   if (!top) return { qa: false, why: `the project's engine ${name || '(none)'} could not be read` };
   const changes = variation['state-changes'] ?? [];
@@ -65,11 +65,25 @@ export function qaFeedback({ variation = {}, status = null, engine: name, engine
   const paired = stepOf(top, changes[i]['to-state'])?.['paired-ticket-system-status'];
   const was = changes[i]['ticket-system-status-was'];
   const qaStatus = typeof was === 'string' && was !== '' ? was : (status != null && status !== paired ? status : null);
-  if (qaStatus === 'Done' || qaStatus === 'In Testing') return { qa: false, why: `the ticket system said ${qaStatus} as it was blocked: QA did not send it back (the QA step's visits ran out)` };
-  // Since it last entered the QA step: the latest change before the block whose deepest move is into it.
-  const into = changes.slice(0, i).findLast(c => c['sub-state-change'] && deepest(c)['to-state'] === left && deepest(c)['state-engine'] === last.engine && deepest(c)['from-state'] !== left)
+  // Since it last entered QA: the latest change before the block whose deepest move is into a QA step of
+  // that engine from a step that is not one (QA Testing and Confirm QA's Status pass the ticket between
+  // them, grouped-qa), else the top-level move into the QA group.
+  const isQa = id => stepOf(all[last.engine], id)?.['is-qa'] === true;
+  const into = changes.slice(0, i).findLast(c => c['sub-state-change'] && deepest(c)['state-engine'] === last.engine && isQa(deepest(c)['to-state']) && !isQa(deepest(c)['from-state']))
     ?? changes.slice(0, i).findLast(c => !c['sub-state-change'] && c['to-state'] === from);
   const since = into?.timestamp ?? null;
+  const at = `${levels.slice(0, -1).map(l => l.id).join('/')}/${left}`;
+  // The harness's own move to In Testing, refused by the ticket system since the ticket entered QA
+  // (ticket-system-status-failed, ticket:set-ticket-system-status; Confirm QA's Status tried it again):
+  // the status QA Testing read was never QA's, so nothing QA said is read; it is the operator's. Since the
+  // top-level move into the QA group, whose paired status that set was (the run inside starts after it).
+  const entered = time(changes.slice(0, i).findLast(c => !c['sub-state-change'] && c['to-state'] === from && c['from-state'] !== from)?.timestamp);
+  const testing = stepOf(top, from)?.['paired-ticket-system-status'] ?? 'In Testing';
+  if (failed && failed.status === testing && (entered == null || (time(failed.at) ?? Infinity) >= entered)) {
+    return { qa: true, at, status: qaStatus, since, comments: [], 'send-back': false, 'set-failed': true, error: failed.error ?? null,
+      why: `the harness could not move the ticket to ${testing} in the ticket system (${failed.error ?? 'no reason given'}), so ${qaStatus ?? 'its status'} was never QA's` };
+  }
+  if (qaStatus === 'Done') return { qa: false, why: `the ticket system said ${qaStatus} as it was blocked: QA did not send it back (the QA step's visits ran out)` };
   // A comment with no created (acli prints no dates; jira.js reads them from
   // REST, which can fail) is not dropped: Jira's comment ids rise over time,
   // so one is QA's unless its id is no newer than a dated comment made before
@@ -84,7 +98,11 @@ export function qaFeedback({ variation = {}, status = null, engine: name, engine
     .filter(c => cut == null || (c.t != null ? c.t >= cut : c.n == null || c.n > before))
     .sort((a, b) => (a.n != null && b.n != null ? b.n - a.n : (b.t ?? 0) - (a.t ?? 0)))
     .map(c => ({ author: c.author ?? null, created: c.created ?? null, body: c.body.trim() }));
-  const at = `${levels.slice(0, -1).map(l => l.id).join('/')}/${left}`;
+  // In Testing as it was blocked (the QA step's visits ran out): QA has not moved it, so it is no send-back —
+  // unless QA's latest comment since it entered QA reports a failure, which is never sent back to QA Testing.
+  if (qaStatus === 'In Testing' && !(listed.length && FAILED.test(listed[0].body) && !WAITING.test(listed[0].body))) {
+    return { qa: false, recheck: true, why: `the ticket system said ${qaStatus} as it was blocked, and QA's latest comment reports no failure: QA did not send it back (the QA step's visits ran out)` };
+  }
   const base = { qa: true, at, status: qaStatus, since, comments: listed };
   if (!listed.length) return { ...base, 'send-back': false, why: `QA set ${qaStatus ?? 'the ticket'} off In Testing with no comment since it entered QA${since ? ` (${since})` : ''}` };
   const newest = listed[0].body;

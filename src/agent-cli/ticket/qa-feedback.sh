@@ -36,14 +36,23 @@ set -euo pipefail
 #      visit counts restarted, and the ticket system follows the step's paired
 #      status (In Progress); ticket:fix-attempts counts it, so a ticket QA
 #      keeps failing reaches the operator after three.
+#      A QA status of In Testing (the QA step's visits ran out, QA never
+#      moved it) is sent back so too when QA's latest comment since it
+#      entered QA reports a failure: a QA block whose comment reports
+#      failures never goes back to QA Testing.
 #   4  QA's block, but no comment since it entered QA, or its latest comment
 #      waits on something outside the code (an account, access, another
 #      ticket, a person) or reports no failure: the operator's — Blocked for
 #      Human, its feedback QA's status and comment (ai-feedback-short/-long),
-#      logged in the change log.
-#   3  not QA's block (another step's, or a QA status of Done or In
-#      Testing): { qa-sent-back: false, qa-why }, nothing written; Blocked
-#      goes on (Check First, Troubleshoot) as before.
+#      logged in the change log. Also (qa-set-failed: true) when the
+#      harness's own move to the QA group's paired status (In Testing) was
+#      refused by the ticket system since the ticket entered QA (the ticket's
+#      ticket-system-status-failed, ticket:set-ticket-system-status; Confirm
+#      QA's Status tried it again): QA never had the ticket, so its status
+#      and comments are not read as QA's.
+#   3  not QA's block (another step's, a QA status of Done, or In Testing
+#      with no failure reported): { qa-sent-back: false, qa-why }, nothing
+#      written; Blocked goes on (Check First, Troubleshoot) as before.
 #   1  bad arguments, an unknown ticket or variation.
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../vm.bash"
 source "$here_vm/code.bash"
@@ -56,24 +65,27 @@ project="$1" key="$(upper "$2")" variation="$3"
 variation_exists "$command" "$project" "$key" "$variation"
 found="$(variation_field . "$command" "$project" "$key" "$variation")"
 status="$(jq -r --arg key "$key" 'first((.features, .bugs, .spikes) // [] | .[] | select(.key | ascii_downcase == ($key | ascii_downcase))) | .["ticket-system-status"] // empty' "$(sprint_file "$command" "$project")")"
+failed="$(jq -c --arg key "$key" 'first((.features, .bugs, .spikes) // [] | .[] | select(.key | ascii_downcase == ($key | ascii_downcase))) | .["ticket-system-status-failed"] // null' "$(sprint_file "$command" "$project")")"
 engine="$(jq -r '.["execution-state-engine"] // empty' "$projects/$project/project.json")"
 files="$(engine_files "$project" | jq -Rsc 'split("\n") | map(select(. != ""))')"
 folder="$(ticket_folder "$command" "$project" "$key")"
 
 # reading <comments-json> — qa-feedback.js's verdict.
 reading() {
-  jq -nc --argjson variation "$found" --arg status "$status" --arg engine "$engine" --argjson files "$files" --argjson comments "$1" \
-    '{ variation: $variation, status: (if $status == "" then null else $status end), engine: $engine, engineFiles: $files, comments: $comments }' \
+  jq -nc --argjson variation "$found" --arg status "$status" --arg engine "$engine" --argjson files "$files" --argjson comments "$1" --argjson failed "${failed:-null}" \
+    '{ variation: $variation, status: (if $status == "" then null else $status end), engine: $engine, engineFiles: $files, comments: $comments, failed: $failed }' \
     | node "$here_vm/ticket/qa-feedback.js"
 }
 comments_of() { jq -c 'if type == "object" then . else {} end' "$folder/jira-comments.json" 2>/dev/null || echo '{}'; }
 
-verdict="$(reading "$(comments_of)")"
-if [[ "$(jq -r .qa <<< "$verdict")" != true ]]; then
+not_qa() {
   jq -c '{ "qa-sent-back": false, "qa-why": .why }' <<< "$verdict"
   echo "$command: not QA's block: $(jq -r .why <<< "$verdict")" >&2
   exit 3
-fi
+}
+verdict="$(reading "$(comments_of)")"
+# recheck: In Testing as it was blocked with no failure in the comments synced so far — read again once refreshed.
+[[ "$(jq -r .qa <<< "$verdict")" == true || "$(jq -r '.recheck // false' <<< "$verdict")" == true ]] || not_qa
 
 # QA's comments refreshed from Jira (an off-board ticket has none to fetch).
 refreshed=""
@@ -95,6 +107,18 @@ if [[ "$(ticket_system "$command" "$project")" == jira && ( -z "$prefix" || "$ke
     refreshed=" (QA's comments could not be fetched again, so those last synced were read: $(head -c 300 "$tmp.err" | tr '\n' ' '))"
   fi
   rm -f "$tmp" "$tmp.err"
+fi
+[[ "$(jq -r .qa <<< "$verdict")" == true ]] || not_qa
+
+# The harness's own move to In Testing never took: the status QA Testing read was not QA's. The operator's.
+if [[ "$(jq -r '.["set-failed"] // false' <<< "$verdict")" == true ]]; then
+  why="$(jq -r .why <<< "$verdict")"
+  short="The harness could not move the ticket to In Testing"
+  long="QA never had this ticket: $why. Move the ticket to In Testing in the ticket system yourself (or fix what refused it: its workflow's transitions, the signed-in account's permissions), then choose Resolved; QA Testing waits for QA from there."
+  blocked_log "$project" "$key" "$variation" "QA Feedback" "Not QA's: $long"
+  jq -nc --arg status "$(jq -r '.status // ""' <<< "$verdict")" --arg short "$short" --arg long "$long" --arg why "$why" \
+    '{ "qa-sent-back": false, "qa-set-failed": true, "qa-status": (if $status == "" then null else $status end), "qa-comment": null, "qa-why": $why, summary: $short, "ai-feedback-short": $short, "ai-feedback-long": $long }'
+  exit 4
 fi
 
 qa_status="$(jq -r '.status // "not known"' <<< "$verdict")"

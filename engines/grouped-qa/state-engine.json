@@ -5,7 +5,7 @@
             "sequence": 1,
             "name": "QA Testing",
             "is-qa": true,
-            "description": "Testing by QA: waits while the ticket system says In Testing (or nothing yet); Done ends the group at done, any other status QA sets (On Hold, sent back) at blocked",
+            "description": "Testing by QA: waits while the ticket system says In Testing (or nothing yet); Done ends the group at done; any other status goes first to Confirm QA's Status, which makes sure it is QA's own before the ticket is sent to blocked",
             "max-visits": 3,
             "on-max-visits": "blocked",
             "action": {
@@ -38,6 +38,56 @@
                             }
                         ]
                     },
+                    "move-to-state": "confirm-qa-status"
+                }
+            ]
+        },
+        {
+            "id": "confirm-qa-status",
+            "sequence": 2,
+            "name": "Confirm QA's Status",
+            "is-qa": true,
+            "description": "The sprint's ticket-system status is a copy, and has said a status QA never set: a downloader list read before the harness's own move to In Testing landed, synced after it, or that move refused by Jira (acli exits 0 when a transition does not take). ticket:refresh-ticket-system-status (on the host) reads the status live from Jira and corrects the copy; not In Testing, and the harness's own move to In Testing refused since the ticket entered QA (ticket-system-status-failed), it tries that move again. In Testing after all (exit 3): back to QA Testing to wait, with cause no-op-round, so the detour spends no visit. Done: done. Any other status, QA's own (exit 0), or the status unreadable (the command failing): blocked, as QA Testing did before; a move to In Testing the ticket system still refuses (exit 5): blocked too, where Read QA's Feedback hands it to the operator as the harness's failure, not QA's",
+            "record-script-output": true,
+            "action": {
+                "type": "script",
+                "command": "./agent.sh ticket:refresh-ticket-system-status {project} {work-item} {variation} In Testing"
+            },
+            "exit-events": [
+                {
+                    "condition": {
+                        "exit-code": 3
+                    },
+                    "move-to-state": "qa-testing",
+                    "cause": "no-op-round"
+                },
+                {
+                    "condition": {
+                        "all": [
+                            {
+                                "exit-code": 0
+                            },
+                            {
+                                "script-output": {
+                                    "status": "Done"
+                                }
+                            }
+                        ]
+                    },
+                    "move-to-state": "done"
+                },
+                {
+                    "condition": {
+                        "exit-code": 0
+                    },
+                    "move-to-state": "blocked"
+                },
+                {
+                    "condition": {
+                        "not": {
+                            "exit-code": 0
+                        }
+                    },
                     "move-to-state": "blocked"
                 }
             ]
@@ -50,7 +100,7 @@
             "action": {
                 "type": "none"
             },
-            "sequence": 2
+            "sequence": 3
         },
         {
             "id": "blocked",
@@ -60,7 +110,7 @@
             "action": {
                 "type": "none"
             },
-            "sequence": 3
+            "sequence": 4
         }
     ]
 }

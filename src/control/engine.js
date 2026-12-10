@@ -471,10 +471,12 @@ export const waitsOnTicketSystem = step => step?.action?.type === 'none' && step
 // to answer (ASS-224): beneath the top level (statusIn) it is at a step with
 // an exit on that status (statusExit: a project Release's Team Code Review on In Testing
 // or In Progress, grouped-qa's QA Testing on On Hold), or at a done step, its parent step about to move by its
-// own exits. Then there is no gap to resolve: runSteps moves it, detectGaps
-// leaves it be.
+// own exits, or at a step marked is-qa (grouped-qa's Confirm QA's Status,
+// which reads the status from the ticket system itself: any status there is
+// QA's to have set, or the copy's to correct). Then there is no gap to
+// resolve: runSteps moves it, detectGaps leaves it be.
 export const answersGap = (engine, variation, status, engines) => statusIn(engine, variation, engines).chain.slice(1)
-  .some(({ step }) => step?.['is-done'] === true || (step?.['exit-events'] ?? []).some(e => statusExit(e.condition, status)));
+  .some(({ step }) => step?.['is-done'] === true || step?.['is-qa'] === true || (step?.['exit-events'] ?? []).some(e => statusExit(e.condition, status)));
 
 // pairedByAnother(engine, ticket, variation, status) — ASS-499: the ticket
 // system's `status` is another live variation's: the ticket is built more than

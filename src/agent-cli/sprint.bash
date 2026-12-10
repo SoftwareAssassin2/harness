@@ -54,7 +54,11 @@
 # After a move, sync_paired_status makes the ticket system follow: the
 # ticket's ticket-system-status becomes the paired-ticket-system-status of the
 # variation's step (in its state-engine) when that differs, through
-# ticket:set-ticket-system-status, which says so on stdout; a step without
+# ticket:set-ticket-system-status, which says so on stdout ("… ticket system
+# status → <status>", or "→ <status> failed: <why>" when the ticket system
+# refused it: the move stands, the failure kept on the ticket as
+# ticket-system-status-failed, the sprint's status left as the ticket
+# system's); a step without
 # one, or an engine not found, changes nothing. The status it replaces, when
 # the ticket had one, is kept on the variation's latest state change as
 # ticket-system-status-was (QA's own as the QA step sends it to Blocked,
@@ -177,8 +181,19 @@ sync_paired_status() {
   [[ -z "$current" ]] || update_whole_ticket "$command" "$project" "$ticket" --arg name "$variation" --arg was "$current" '
     .variations |= map(if .name == $name and (.["is-deleted"] | not) and ((.["state-changes"] // []) | length) > 0
       then .["state-changes"][-1]["ticket-system-status-was"] = $was else . end)'
-  "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ticket/set-ticket-system-status.sh" "$project" "$ticket" "$paired"
-  echo "$command: $ticket ticket system status → $paired"
+  # A set that fails (a Jira transition that did not take, ticket:set-ticket-system-status exit 2) never fails
+  # the move, which is made: it is said, on stdout for control's log and on stderr, and kept on the ticket
+  # (ticket-system-status-failed), the sprint still mirroring the status the ticket system has.
+  local err status=0
+  err="$(mktemp)"
+  "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ticket/set-ticket-system-status.sh" "$project" "$ticket" "$paired" 2>"$err" || status=$?
+  cat "$err" >&2
+  if [[ $status -eq 0 ]]; then
+    echo "$command: $ticket ticket system status → $paired"
+  else
+    echo "$command: $ticket ticket system status → $paired failed: $(tail -n 1 "$err" | cut -c 1-300)"
+  fi
+  rm -f "$err"
 }
 
 recheck_requirements() {

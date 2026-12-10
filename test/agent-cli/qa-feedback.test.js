@@ -95,20 +95,75 @@ test('QA put it on hold waiting on something outside the code, or said nothing: 
   assert.equal(n.out['qa-comment'], null);
 });
 
-test('not QA\'s block — another step\'s, or QA\'s status In Testing or Done (its visits ran out) — exits 3, nothing written', async () => {
+test('not QA\'s block — another step\'s, QA\'s status Done, or In Testing with no failure reported (its visits ran out) — exits 3, nothing written', async () => {
   const other = setup({ from: 'build', left: 'check', was: null, status: 'On Hold' });
   const r = await other.qa();
   assert.equal(r.code, 3, r.stderr);
   assert.deepEqual(r.out['qa-sent-back'], false);
   assert.match(r.out['qa-why'], /blocked at build\/check, no QA step/);
-  for (const was of ['In Testing', 'Done']) {
-    const s = setup({ was });
-    s.comments([{ created: '2026-12-01T09:40:00Z', body: QA_FAILED }]);
-    const q = await s.qa();
-    assert.equal(q.code, 3, q.stderr);
-    assert.match(q.out['qa-why'], new RegExp(`said ${was}`));
-  }
+  const done = setup({ was: 'Done' });
+  done.comments([{ created: '2026-12-01T09:40:00Z', body: QA_FAILED }]);
+  const d = await done.qa();
+  assert.equal(d.code, 3, d.stderr);
+  assert.match(d.out['qa-why'], /said Done/);
+  const testing = setup({ was: 'In Testing' });
+  testing.comments([{ created: '2026-12-01T09:40:00Z', body: 'Still testing; looks good so far.' }]);
+  const t = await testing.qa();
+  assert.equal(t.code, 3, t.stderr);
+  assert.match(t.out['qa-why'], /said In Testing/);
   assert.equal(other.read('change-log-A.md'), '');
+  assert.equal(testing.read('change-log-A.md'), '');
+});
+
+test('a QA block whose latest QA comment since QA reports failures is never handed back to QA Testing: still In Testing as it was blocked (its visits ran out), it goes back to build', async () => {
+  const s = setup({ was: 'In Testing' });
+  s.comments([{ created: '2026-12-01T09:40:00Z', body: QA_FAILED }]);
+  const r = await s.qa();
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual([r.out['own-branch-fix'], r.out['qa-sent-back'], r.out['resume-at']], [true, true, 'build']);
+});
+
+test('the sequence: QA moves the ticket off In Testing with a failing comment, QA Testing sends it to Blocked, whose own On Hold replaces QA\'s status — QA\'s status and failure are read, not the harness\'s On Hold', async () => {
+  // In QA (sub-qa's qa-testing) with the ticket In Testing; QA moves it to In Progress (the downloader's sync) and comments.
+  const s = setup({ was: null, status: 'In Testing' });
+  edit(s.at('projects', 'p', 'sprints', 'sprint-10', 'sprint.json'), sprint => {
+    const t = sprint.features[0], v = t.variations[0];
+    t['ticket-system-status'] = 'In Progress';
+    v['state-changes'] = v['state-changes'].slice(0, -1);   // still in qa, blocked inside its run
+    v['harness-status'] = { state: 'qa', 'state-engine': 'dev', 'sub-status': { state: 'blocked', 'state-engine': 'sub-qa' } };
+  });
+  s.comments([{ created: '2026-12-01T09:40:00Z', body: QA_FAILED }]);
+  // The QA group ends at blocked: control moves the variation to Blocked, whose paired status the harness sets.
+  const moved = await run(AGENT, ['ticket:change-state', 'p', 'ABC-3', 'A', 'qa', 'blocked'], { env: s.env });
+  assert.match(moved.stdout, /ticket system status → On Hold$/m);
+  const sprint = JSON.parse(readFileSync(s.at('projects', 'p', 'sprints', 'sprint-10', 'sprint.json'), 'utf8'));
+  assert.equal(sprint.features[0]['ticket-system-status'], 'On Hold', 'the harness\'s own');
+  assert.equal(sprint.features[0].variations[0]['state-changes'].at(-1)['ticket-system-status-was'], 'In Progress', 'QA\'s kept on the move');
+  const r = await s.qa();
+  assert.equal(r.code, 0, r.stderr);
+  assert.deepEqual([r.out['qa-sent-back'], r.out['qa-status'], r.out['resume-at']], [true, 'In Progress', 'build'], 'back to build with QA\'s failure, never to QA Testing');
+  assert.doesNotMatch(JSON.stringify(r.out), /QA set On Hold/);
+});
+
+test('the harness\'s own move to In Testing refused by the ticket system since the ticket entered QA: not QA\'s — Blocked for Human saying so, QA\'s comments not read', async () => {
+  const s = setup({ was: 'In Progress' });
+  edit(s.at('projects', 'p', 'sprints', 'sprint-10', 'sprint.json'), sprint => {
+    sprint.features[0]['ticket-system-status-failed'] = { status: 'In Testing', at: '2026-12-01T08:59:40Z', error: 'no transition to In Testing from In Progress' };
+  });
+  s.comments([{ created: '2026-12-01T09:40:00Z', body: QA_FAILED }]);
+  const r = await s.qa();
+  assert.equal(r.code, 4, r.stderr);
+  assert.equal(r.out['qa-set-failed'], true);
+  assert.equal(r.out['ai-feedback-short'], 'The harness could not move the ticket to In Testing');
+  assert.match(r.out['ai-feedback-long'], /no transition to In Testing from In Progress/);
+  assert.equal(s.read('execution-plan-A.md'), '', 'nothing sent back');
+  // A failure from before the ticket entered QA is not this one's: QA's comment decides.
+  const old = setup({ was: 'In Progress' });
+  edit(old.at('projects', 'p', 'sprints', 'sprint-10', 'sprint.json'), sprint => {
+    sprint.features[0]['ticket-system-status-failed'] = { status: 'In Testing', at: '2026-11-20T08:00:00Z', error: 'old' };
+  });
+  old.comments([{ created: '2026-12-01T09:40:00Z', body: QA_FAILED }]);
+  assert.equal((await old.qa()).code, 0);
 });
 
 test('with no status kept on the change, QA\'s is the ticket\'s status now unless it is Blocked\'s own (On Hold); the comment still decides', async () => {
