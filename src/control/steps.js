@@ -4,7 +4,7 @@
 // its dependencies hold (dependencies.js awaitsDependencies, ASS-355), and
 // every run under it, is left where it is: no move, script, sub-engine run or
 // VM wait, at any step but a done or a person's one.
-import { stepOf, engineSteps, nextState, pairedStatus, isManual, isDoneStep, isActive, answersGap, pairedByAnother, ownBranchFix, awaitsDependency, clearCause, rearmAfterPush, REARM_AFTER_PUSH, resumeAt, resumeSubAt, whyNotResume, statusIn, mergesAwaited } from './engine.js';
+import { stepOf, engineSteps, nextState, pairedStatus, isManual, isDoneStep, isActive, answersGap, pairedByAnother, ownBranchFix, awaitsDependency, clearCause, rearmAfterPush, REARM_AFTER_PUSH, OPERATOR_NEEDED_EXIT, resumeAt, resumeSubAt, whyNotResume, statusIn, mergesAwaited } from './engine.js';
 import { enginesFor } from './state.js';
 import { rankSprint, rankBacklog } from './rank.js';
 import { planFor, slotKind } from './plan.js';
@@ -337,6 +337,13 @@ async function runVariation(ctx, state, project, key, name) {
         // ASS-388: a script exit's own cause (no-op-round: a feedback round that changed nothing) is recorded on its move;
         // ASS-518: a re-arm after a source-branch push (the check's rearm) records rearm-after-push, held by no gate as TIMER.
         if (!await move(next, rearmAfterPush(facts) ? REARM_AFTER_PUSH : timer ? TIMER : next?.exit?.cause)) return;
+        // ASS-523: the implied operator-needed exit (no exit of the step's own for it): logged, and the output's
+        // ai-feedback the variation's after the move, which clears it, as a run's is for the named exit.
+        if (next?.exit === OPERATOR_NEEDED_EXIT) {
+          ctx.log(PHASE, `${who}: operator-needed, with no exit of its own for it: to ${next.to}`);
+          const out = facts.scriptOutput;
+          if (typeof out['ai-feedback-short'] === 'string') await ctx.cli(['ticket:set-ai-feedback', project.id, key, name, out['ai-feedback-short'], String(out['ai-feedback-long'] ?? '')]);
+        }
         break;
       }
       case 'state-engine': {
@@ -490,14 +497,16 @@ async function runTransient(ctx, state, id) {
         const exited = await ctx.timedHere('scriptExit', () => scriptExit(ctx, running, wait));   // ASS-494
         if (!exited) { if (wait) ctx.log(PHASE, `${who}: script still running; its exit is read once it has exited`); return; }   // the run stays where it is
         Object.assign(facts, exited);
-        // A step that records its script's output (record-script-output) merges that JSON into the run's structured-output.
-        const recorded = step['record-script-output'] === true && facts.scriptOutput && typeof facts.scriptOutput === 'object' && !Array.isArray(facts.scriptOutput) ? facts.scriptOutput : undefined;
+        // A step that records its script's output (record-script-output) merges that JSON into the run's structured-output;
+        // so does one taking the implied operator-needed exit (ASS-523), its ai-feedback for the variation at the move.
         const next = nextState(step, engine, facts, changes);
+        const recorded = (step['record-script-output'] === true || next?.exit === OPERATOR_NEEDED_EXIT) && facts.scriptOutput && typeof facts.scriptOutput === 'object' && !Array.isArray(facts.scriptOutput) ? facts.scriptOutput : undefined;
         if (heldByChecks(ctx, facts)) return;   // ASS-493: its exit read again, as it is, once the check has answered
         scriptRead(ctx, running);
         await scriptExited(ctx, who, held, facts.exitCode, !next || next.to === run.state, variation && values, step);   // to null: the run ends
         // ASS-388: a script exit's own cause (no-op-round) is recorded on the run's move, as on a ticket's; ASS-518: rearm-after-push likewise.
         if (!await settle(next, recorded, rearmAfterPush(facts) ? REARM_AFTER_PUSH : timer ? TIMER : next?.exit?.cause)) return;
+        if (next.exit === OPERATOR_NEEDED_EXIT) ctx.log(PHASE, `${who}: operator-needed, with no exit of its own for it: to ${next.to}`);
         break;
       }
       case 'state-engine': {

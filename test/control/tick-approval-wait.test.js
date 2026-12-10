@@ -20,6 +20,7 @@ import { controlFixture } from './control-fixture.js';
 import { tick } from '../../src/control/tick.js';
 import { fakeForge } from '../support/fake-forge.js';
 import { EXAMPLE_ENGINES } from '../support/engine-walk.js';
+import { operatorNeededReport } from '../../src/notify/operator-needed.js';
 
 const AGENT = join(import.meta.dirname, '..', '..', 'agent.sh');
 const APP = 'https://gitlab.com/g/app', LIB = 'https://gitlab.com/g/lib';
@@ -273,5 +274,82 @@ test('ASS-508 AC2: once the reviewer resolves the thread, a review gate still fa
     assert.deepEqual(f.moves(), ['team-code-review→address-merge-request-feedback'], f.lines.join('\n'));
   } finally {
     f.ctx.stopAgents();
+  }
+});
+
+// ASS-523: a project's own Release written before the operator-needed exit (as
+// asItIs, but for record-script-output, which such an engine may or may not
+// have): app's !7 (MR 1) was already sent to Address Merge Request Feedback at
+// its head, its thread d1 answered by us last and its pipeline failed beyond the
+// review gate (unit), so merge-request:check says operator-needed with
+// needs-attention false and auto-merge true — which no exit of Team Code Review
+// matches. Control takes the implied exit (engine.js OPERATOR_NEEDED_EXIT) to
+// the engine's Blocked for Human, the check's feedback the variation's, and the
+// ticket is Operator Needed with its Resolved choice — not polled for good.
+const SENT_AT = 'c0ffee1';
+function operatorRelease(recordOutput) {
+  const e = structuredClone(EXAMPLE);
+  const tcr = e.steps.find(s => s.id === 'team-code-review');
+  tcr['exit-events'] = tcr['exit-events'].filter(x => !JSON.stringify(x.condition).includes('operator-needed'));
+  if (!recordOutput) delete tcr['record-script-output'];
+  return e;
+}
+function operatorMrs() {
+  const mrs = mergeRequests({ 1: { 'checked-head': SENT_AT, 'build-failed-head': SENT_AT } });
+  mrs.view('lib', 9, { merge_when_pipeline_succeeds: true });
+  mrs.hold(7, { jobs: ['unit'] });
+  mrs.view('app', 7, { sha: SENT_AT, blocking_discussions_resolved: false, head_pipeline: { id: 55, status: 'failed' } });
+  return mrs;
+}
+
+for (const recordOutput of [true, false]) {
+  test(`ASS-523: a Release whose Team Code Review has no operator-needed exit (record-script-output ${recordOutput ? 'on' : 'off'}) still ends at Blocked for Human on operator-needed, the check's feedback the variation's, and the ticket is Operator Needed with Resolved`, async () => {
+    const mrs = operatorMrs();
+    const f = fixture(operatorRelease(recordOutput), mrs);
+    try {
+      await tick(f.ctx);
+      assert.equal(f.run()?.state, 'team-code-review', f.lines.join('\n'));
+      await f.poll();
+      assert.deepEqual(f.moves(), ['team-code-review→blocked-for-human'], f.lines.join('\n'));
+      assert.ok(f.lines.some(l => /operator-needed, with no exit of its own for it: to blocked-for-human/.test(l)), f.lines.join('\n'));
+      await tick(f.ctx);                                                  // the parent reads the ended run
+      const v = f.variation();
+      assert.equal(v['harness-status'].state, 'blocked-for-human', f.lines.join('\n'));
+      assert.match(v['ai-feedback-short'] ?? '', /^Operator needed: MR 1 \(!7\) failed unit/, JSON.stringify(v));
+      assert.match(v['ai-feedback-long'] ?? '', /choose Resolved/);
+      const listed = operatorNeededReport({ projectsDir: join(f.dir, 'projects'), assignmentsFile: join(f.dir, 'assignments.json'), enginesDir: join(f.dir, 'engines'), project: 'p' }).p;
+      const item = listed.find(t => t.key === 'ABC-3');
+      assert.ok(item, JSON.stringify(listed));
+      assert.match(item.reason.short ?? '', /Operator needed/);
+      assert.ok(item.choices.some(c => c.decision === 'Resolved'), JSON.stringify(item.choices));
+      assert.equal(f.calls.filter(c => c === 'merge-request:ensure-auto-merge').length, 0);
+    } finally {
+      f.ctx.stopAgents();
+    }
+  });
+}
+
+test('ASS-523: with the operator-needed exit named, Team Code Review takes it as before; a check with nothing for the operator still polls, never the implied exit', async () => {
+  const mrs = operatorMrs();
+  const f = fixture(EXAMPLE, mrs);
+  try {
+    await tick(f.ctx);
+    await f.poll();
+    assert.deepEqual(f.moves(), ['team-code-review→blocked-for-human'], f.lines.join('\n'));
+    assert.ok(!f.lines.some(l => /no exit of its own/.test(l)), f.lines.join('\n'));
+  } finally {
+    f.ctx.stopAgents();
+  }
+  const quiet = mergeRequests();
+  quiet.view('app', 7, { merge_when_pipeline_succeeds: true });
+  quiet.view('lib', 9, { merge_when_pipeline_succeeds: true });
+  const g = fixture(operatorRelease(true), quiet);
+  try {
+    await tick(g.ctx);
+    await g.poll(3);
+    assert.equal(g.run()?.state, 'team-code-review', g.lines.join('\n'));
+    assert.ok(!g.moves().some(m => /blocked-for-human/.test(m)), g.moves().join('\n'));
+  } finally {
+    g.ctx.stopAgents();
   }
 });
