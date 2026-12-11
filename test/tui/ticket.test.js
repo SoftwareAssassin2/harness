@@ -356,7 +356,8 @@ test('ASS-184 AC4: the screen opens on Actions when a gate waits, else Questions
   assert.equal(defaultTab(gate, 2), 'actions');
   assert.equal(defaultTab(null, 2), 'questions');
   assert.equal(defaultTab(null, 0), 'chat');
-  assert.equal(needsYou(gate, 2), 'Human Review — tab 1');
+  assert.equal(needsYou(gate, 2), 'Human Review — tab 1 · 2 open questions — tab 5');   // a gate never hides an open question
+  assert.equal(needsYou(gate, 0), 'Human Review — tab 1');
   assert.equal(needsYou({ step: { name: 'Build' }, choices: approve }, 0), 'Approve leaving Build — tab 1');
   assert.equal(needsYou({ title: 'Pending requirements change', step: { name: 'Build' }, choices: approve }, 0), 'Requirements changed — tab 1');
   assert.equal(needsYou(null, 1), '1 open question — tab 5');   // ASS-437: Merge requests third

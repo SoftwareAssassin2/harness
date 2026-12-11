@@ -340,3 +340,11 @@ test('ASS-510 AC2: promptOf lists the AI feedback before the notice, marked not 
   assert.ok(feedback >= 0 && notice > feedback, prompt);
   assert.equal(fallback(row), `Blocked for Human: ${BLOCKED['ai-feedback-short']}`);
 });
+
+test('an open blocking question beside a gate or a block is named in the fallback and comes first in the prompt', () => {
+  const reason = { questions: ['Which region?'], blocked: true, gate: 'Blocked for Human', choices: ['Resolved'], short: 'Pipeline failed' };
+  assert.equal(fallback({ step: 'Blocked for Human', reason }), '(+1 open question) Blocked for Human: Pipeline failed');
+  assert.equal(fallback({ step: 'Human Review', reason: { questions: ['A?', 'B?'], gate: 'Human Review', choices: ['Approved'] } }), '(+2 open questions) Human Review: Approved');
+  const prompt = promptOf({ key: 'A-1', title: 'T', step: 'Blocked for Human', reason });
+  assert.ok(prompt.indexOf('Blocking question') < prompt.indexOf('AI feedback (short)'), prompt);
+});

@@ -15,15 +15,19 @@ const LONGEST = 200;
 
 // fallback(ticket) — the plain description: what the reason says first — a
 // requirements change, the blocked state ("Blocked for Human: <ai-feedback-short>"),
-// the gate's choice, a blocking question — else "<step> waits for you".
+// the gate's choice, a blocking question — else "<step> waits for you"; with
+// open blocking questions besides one of the others, "(+<n> open question(s))"
+// before the rest, so the question is never hidden behind it.
 export function fallback({ step, reason = {} }) {
   const one = text => String(text).split('\n')[0].trim();
   const clip = text => (text.length > 120 ? `${text.slice(0, 119)}…` : text);
+  const n = reason.questions?.length ?? 0;
+  const also = text => (n ? clip(`(+${n} open question${n === 1 ? '' : 's'}) ${text}`) : clip(text));
   if (reason.credentials) return clip(`Project blocked by credentials: ${one(reason.credentials)}`);   // ASS-395
-  if (reason.change != null) return 'Requirements changed: keep the current description or take the new one';
-  if (reason.blocked) return clip(`Blocked for Human${reason.short ? `: ${one(reason.short)}` : reason.long ? `: ${one(reason.long)}` : ''}`);
-  if (reason.gate) return clip(`${reason.gate}${reason.choices?.length ? `: ${reason.choices.join(' or ')}` : ''}`);
-  if (reason.questions?.length) return clip(`Open question: ${one(reason.questions[0])}`);
+  if (reason.change != null) return also('Requirements changed: keep the current description or take the new one');
+  if (reason.blocked) return also(`Blocked for Human${reason.short ? `: ${one(reason.short)}` : reason.long ? `: ${one(reason.long)}` : ''}`);
+  if (reason.gate) return also(`${reason.gate}${reason.choices?.length ? `: ${reason.choices.join(' or ')}` : ''}`);
+  if (n) return clip(`Open question: ${one(reason.questions[0])}`);
   return `${step ?? 'A step'} waits for you`;
 }
 
@@ -31,6 +35,7 @@ export function fallback({ step, reason = {} }) {
 // title, step and the reason's fields, those the ticket has; nothing else of it.
 export function promptOf({ key, title, step, reason = {} }) {
   const lines = [
+    ...(reason.questions ?? []).map(q => ['Blocking question', q]),
     ['Needs', reason.gate],
     ['Step instructions', reason.instructions],
     ['Choices', reason.choices?.join(' / ')],
@@ -38,7 +43,6 @@ export function promptOf({ key, title, step, reason = {} }) {
     ['AI feedback (short)', reason.short],
     ['AI feedback (long)', reason.long],
     ...(reason.notices ?? []).map(n => ['Notice (not why it waits)', n]),   // ASS-510: after the block's own feedback
-    ...(reason.questions ?? []).map(q => ['Blocking question', q]),
     ['Pending requirements change, new description', reason.change],
     ['Project blocked by credentials (what fails, and the fix)', reason.credentials],
   ].filter(([, value]) => value != null && value !== '').map(([name, value]) => `- ${name}: ${value}`);

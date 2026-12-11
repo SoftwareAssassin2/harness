@@ -24,26 +24,32 @@ export const blockingQuestions = (project, key) => (project.questions ?? [])
 
 // reasonOf(project, row) — why the ticket of sprintTickets' `row` waits on the
 // operator, as the ticket screen shows it (ASS-383 AC3): only these fields,
-// those it has — `gate` (needsYou's "what", without its tab), the step's
-// human-action `instructions` and the gate's `choices`; `blocked` with the
-// variation's ai-feedback `short` and `long` at its engine's blocked state;
-// after them its `notices` from outside its flow (ai-notices, ASS-510), each
-// marked as a notice (noticeText);
-// the open blocking `questions`' text; the pending requirements `change`'s
-// new description.
+// those it has, every one that applies — the open blocking `questions`' text
+// first, so a question is never lost behind another reason; the pending
+// requirements `change`'s new description; `gate` (needsYou's "what", without
+// its tab), the step's human-action `instructions` and the gate's `choices`;
+// `blocked` at its engine's blocked state; the variation's ai-feedback `short`
+// and `long` only while it is blocked or waits at a gate — a step's own
+// feedback while the variation still works (say, a merge request check's
+// "Waiting on <repo> !<n>: its pipeline failed …") is not why it waits on the
+// operator, and read as the reason it hid the open question; after them its
+// `notices` from outside its flow (ai-notices, ASS-510), each marked as a
+// notice (noticeText).
 export function reasonOf(project, row) {
   const v = row.variation ?? {};
   const questions = blockingQuestions(project, row.key).map(q => q.question);
   const gate = gateWaits(row.gate) ? row.gate : null;
+  const blocked = row.step?.['is-blocked-state'] === true;
+  const feedback = blocked || gate;
   return {
+    ...(questions.length ? { questions } : {}),
     ...(row['pending-requirements-change'] ? { change: cut(row['pending-requirements-change'].description) ?? '' } : {}),
-    ...(row.step?.['is-blocked-state'] === true ? { blocked: true } : {}),
+    ...(blocked ? { blocked: true } : {}),
     ...(gate ? { gate: needsYou(gate, 0).replace(/ — tab \d+$/, ''), choices: gate.choices.map(c => c.decision) } : {}),
     ...(gate?.step?.action?.instructions ? { instructions: cut(gate.step.action.instructions) } : {}),
-    ...(cut(v['ai-feedback-short']) ? { short: cut(v['ai-feedback-short']) } : {}),
-    ...(cut(v['ai-feedback-long']) ? { long: cut(v['ai-feedback-long']) } : {}),
+    ...(feedback && cut(v['ai-feedback-short']) ? { short: cut(v['ai-feedback-short']) } : {}),
+    ...(feedback && cut(v['ai-feedback-long']) ? { long: cut(v['ai-feedback-long']) } : {}),
     ...(v['ai-notices']?.length ? { notices: v['ai-notices'].map(n => cut(noticeText(n))) } : {}),
-    ...(questions.length ? { questions } : {}),
   };
 }
 
