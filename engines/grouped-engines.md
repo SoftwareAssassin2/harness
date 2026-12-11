@@ -432,11 +432,17 @@ skipped. A failed install fails the command (exit 1), naming the repository.
 
 Generate Automated Tests (grouped/v2 Build, `generate-automated-tests-grouped`)
 records an entry only once its `run` command, not just its `list`, runs in
-the VM (ASS-337). A CI-only test — one whose `run` cannot execute in the VM:
-a missing toolchain, an outside credential, an image not on the mirror — is
-written on the branch for CI but left out of `automated-tests-<variation>.json`,
-so Automated Testing does not block on it. The flat `generate-automated-tests`
-prompt is unchanged.
+the VM (ASS-337). A CI-only test — one whose `run` cannot execute in the VM
+even the repository's own way: an outside credential, an image not on the
+mirror — is written on the branch for CI but left out of
+`automated-tests-<variation>.json`, so Automated Testing does not block on it,
+and the change log names what was run and how it failed. A server binary
+missing from the VM (Postgres, pg_prove) is no such reason: database and
+integration suites run there through the repository's Docker Compose target.
+Every agent in a VM, workstation or cloud VM is told the same in its
+`{where}` (`dispatch.js` `WHOLE_SUITE`): the machine runs the whole software
+suite, and the agent runs every suite the ticket needs and none it doesn't.
+The flat `generate-automated-tests` prompt is unchanged.
 
 Both it and the flat `generate-automated-tests` never end their turn while a
 command they started is still running (ASS-461, test-grouped's ASS-304 rule

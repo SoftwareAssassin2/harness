@@ -161,17 +161,24 @@ export function withSandboxRefused(schema) {
 // goes through agent.sh, the content on stdin), and agent.sh, on the VM's PATH,
 // runs harness commands on the Mac for this ticket variation alone, and
 // (ASS-238) the forge token there is for git and package installs only,
-// merge requests read and edited through agent.sh merge-request:*; last,
-// project.json's "vm-full-checks", how to run the full checks there (ASS-229),
-// when it has one. Throws when the project declares no such repository.
+// merge requests read and edited through agent.sh merge-request:*; then that
+// it can run the whole software suite, and runs what the ticket needs
+// (WHOLE_SUITE); last, project.json's "vm-full-checks", how to run the full
+// checks there (ASS-229), when it has one. Throws when the project declares no such repository.
 // ASS-435: on a GCP workstation (`vm` a workstation's machine) the same, its
 // paths its shared root's (ASS-468; machine.js machinePaths: <folder>/repos/,
 // <folder>/ticket, the ticket's read-only copy) and the agent told it is on
 // the workstation, in that folder.
 const repoName = r => repositoryName(r.url);
+// WHOLE_SUITE(machine) — the line every agent in a VM, workstation or cloud VM
+// is given: it can run the whole software suite, database and integration
+// suites included, through Docker Compose, so a missing server binary is no
+// reason to call a test CI-only (agents did, and the suite failed only in the
+// merge request's pipeline); and it runs what the ticket needs, not what it doesn't.
+export const WHOLE_SUITE = machine => `This ${machine} can run the whole software suite: every repository's builds and tests, database and integration suites included, through Docker and Docker Compose, with the repositories' images at hand. A server binary or tool missing here (Postgres, pg_prove) does not mean a suite can't run: run it the repository's own way — its Makefile, compose files and scripts, as its CLAUDE.md or AGENTS.md says. Never call a test CI-only or not runnable here without having tried that; if it truly can't run, say exactly what you ran and how it failed. Some suites (ingestion, full database suites, long end-to-end runs) take a long time and much compute: run every suite that covers the code the ticket changes or that your step needs, and none it doesn't. If it's needed, run it; if it's not, don't.`;
 export function vmWhereText(project, vm, repository) {
   const all = project.json.repositories ?? [], { repos: REPOS, ticket: TICKET_FOLDER, kind, where } = machinePaths(vm);
-  const ticket = [`The ticket's folder is ${TICKET_FOLDER}, read-only: read the ticket's files there; write them only through agent.sh, the content on stdin. agent.sh, on your PATH, runs the harness commands you are given, for this ticket and variation only. The forge token in your environment is for git and package installs only. Read and update merge requests only through agent.sh merge-request:view, merge-request:update, merge-request:upload-image, merge-request:reply and merge-request:resolve; never call a forge or Jira API yourself. Run every other command here, ${kind === 'VM' ? 'in the VM' : 'on the workstation, in this folder'}.`, project.json['vm-full-checks']].filter(Boolean);
+  const ticket = [`The ticket's folder is ${TICKET_FOLDER}, read-only: read the ticket's files there; write them only through agent.sh, the content on stdin. agent.sh, on your PATH, runs the harness commands you are given, for this ticket and variation only. The forge token in your environment is for git and package installs only. Read and update merge requests only through agent.sh merge-request:view, merge-request:update, merge-request:upload-image, merge-request:reply and merge-request:resolve; never call a forge or Jira API yourself. Run every other command here, ${kind === 'VM' ? 'in the VM' : 'on the workstation, in this folder'}.`, WHOLE_SUITE(kind === 'VM' ? 'VM' : 'machine'), project.json['vm-full-checks']].filter(Boolean);
   if (repository) {
     const r = all.find(x => repoName(x) === repository);
     if (!r) throw new Error(`${project.id} declares no repository ${repository} (project.json repositories)`);
