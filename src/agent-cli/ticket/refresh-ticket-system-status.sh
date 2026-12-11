@@ -15,7 +15,8 @@ set -euo pipefail
 #   1. Its status is read live from Jira (jira_status). One the sprint does
 #      not say is written there (with ticket-system-status-at now: a list
 #      read before this is older).
-#   2. <expected-status> after all: exit 3 (QA has not moved it: back to
+#   2. <expected-status> after all, or a status given after --or (QA passed
+#      it: In Acceptance, which QA Testing waits on until Done): exit 3 (back to
 #      waiting).
 #   3. Else, when the harness's own set of <expected-status> was refused since
 #      the variation entered its current step (ticket-system-status-failed,
@@ -34,19 +35,30 @@ source "$here/../ticket-system.bash"
 
 command=ticket:refresh-ticket-system-status
 # The status may come as several words (an engine's command is split on spaces: `… {variation} In Testing`).
-[[ $# -ge 4 && -n "$4" ]] || { echo "usage: $command <project> <ticket-key> <variation> <expected-status…>" >&2; exit 1; }
-project="$1" key="$(tr '[:lower:]' '[:upper:]' <<< "$2")" variation="$3" expected="${*:4}"
+# More statuses the step also waits on follow, each after --or (`In Testing --or In Acceptance`: QA Testing's
+# qa-passed-statuses, a status QA sets on passing the ticket before Done): the ticket at one of them is not
+# moved either (exit 3), and nothing is retried; only the first, <expected-status>, is ever set by the harness.
+[[ $# -ge 4 && -n "$4" && "$4" != --or ]] || { echo "usage: $command <project> <ticket-key> <variation> <expected-status…> [--or <status…>]…" >&2; exit 1; }
+project="$1" key="$(tr '[:lower:]' '[:upper:]' <<< "$2")" variation="$3"
+waits=() word=""
+for arg in "${@:4}"; do
+  if [[ "$arg" == --or ]]; then [[ -z "$word" ]] || waits+=("$word"); word=""; else word="${word:+$word }$arg"; fi
+done
+[[ -z "$word" ]] || waits+=("$word")
+expected="${waits[0]}"
+# waits_on <status> — it is one of the statuses the step waits on.
+waits_on() { local w; for w in "${waits[@]}"; do [[ "$1" != "$w" ]] || return 0; done; return 1; }
 file="$(sprint_file "$command" "$project")"
 ticket="$(jq -c --arg key "$key" 'first((.features, .bugs, .spikes) // [] | .[] | select(.key | ascii_downcase == ($key | ascii_downcase))) // null' "$file")"
 [[ "$ticket" != null ]] || { echo "$command: no $key in $project's active sprint" >&2; exit 1; }
 mirrored="$(jq -r '.["ticket-system-status"] // ""' <<< "$ticket")"
 prefix="$(off_board_prefix "$command" "$project")"
 
-# say <status> <corrected> <retried> — the verdict; exit 3 when it is the expected status, else 0.
+# say <status> <corrected> <retried> — the verdict; exit 3 when it is a status the step waits on (the expected one, or one after --or), else 0.
 say() {
   jq -nc --arg status "$1" --arg expected "$expected" --arg mirrored "$mirrored" --argjson corrected "$2" --argjson retried "$3" \
     '{ status: (if $status == "" then null else $status end), expected: $expected, mirrored: (if $mirrored == "" then null else $mirrored end), corrected: $corrected, retried: $retried }'
-  if [[ "$1" == "$expected" ]]; then exit 3; fi
+  if waits_on "$1"; then exit 3; fi
   exit 0
 }
 
@@ -62,8 +74,8 @@ if [[ "$live" != "$mirrored" ]]; then
   corrected=true
   echo "$command: $key: the sprint said \"${mirrored:-none}\", Jira says \"$live\"; corrected" >&2
 fi
-# 2. As expected: not moved.
-[[ "$live" != "$expected" ]] || say "$live" "$corrected" false
+# 2. As expected, or a status the step also waits on (--or): not moved.
+! waits_on "$live" || say "$live" "$corrected" false
 
 # 3. The harness's own set of the expected status, refused since the variation entered its step: tried again.
 entered="$(jq -r --arg name "$variation" '(.variations // [] | map(select(.name == $name and (.["is-deleted"] | not))) | first) as $v

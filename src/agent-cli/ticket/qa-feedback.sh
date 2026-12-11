@@ -40,6 +40,13 @@ set -euo pipefail
 #      moved it) is sent back so too when QA's latest comment since it
 #      entered QA reports a failure: a QA block whose comment reports
 #      failures never goes back to QA Testing.
+#      Also exit 0 when QA passed the ticket: its QA status is one the QA
+#      steps wait on until Done (engine.js qaPassedStatuses: In Acceptance,
+#      the QA step's qa-passed-statuses) — { needs-fix: false, qa-passed:
+#      true, qa-status, summary }, logged: the run is done, nothing written to
+#      the plan, no fix attempt counted, and the ticket follows its return-to
+#      step back to QA, where QA Testing waits for Done (sync_paired_status
+#      puts the passed status back on the ticket system, not In Testing).
 #   4  QA's block, but no comment since it entered QA, or its latest comment
 #      waits on something outside the code (an account, access, another
 #      ticket, a person) or reports no failure: the operator's — Blocked for
@@ -84,6 +91,15 @@ not_qa() {
   exit 3
 }
 verdict="$(reading "$(comments_of)")"
+# QA passed it (a status the QA steps wait on until Done: In Acceptance): no send-back, nothing for the operator, no agent.
+if [[ "$(jq -r '.passed // false' <<< "$verdict")" == true ]]; then
+  qa_status="$(jq -r .status <<< "$verdict")" why="$(jq -r .why <<< "$verdict")"
+  blocked_log "$project" "$key" "$variation" "QA Feedback" "QA passed the ticket: $why. Not QA sending it back, and nothing for the operator: back to QA ($(jq -r .at <<< "$verdict")) to wait for Done, the ticket system left at $qa_status."
+  jq -nc --arg status "$qa_status" --arg why "$why" \
+    '{ "needs-fix": false, "qa-sent-back": false, "qa-passed": true, "qa-status": $status, "qa-why": $why,
+       summary: "QA passed it (\($status)); back to QA to wait for Done", "ai-feedback-short": null, "ai-feedback-long": null }'
+  exit 0
+fi
 # recheck: In Testing as it was blocked with no failure in the comments synced so far — read again once refreshed.
 [[ "$(jq -r .qa <<< "$verdict")" == true || "$(jq -r '.recheck // false' <<< "$verdict")" == true ]] || not_qa
 

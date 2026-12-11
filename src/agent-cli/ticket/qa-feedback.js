@@ -28,12 +28,18 @@
 // account, access, another ticket, a person, a deploy) sends the ticket back
 // to build; none, or one that waits or reports no failure, is the operator's.
 //
+// A QA status the QA steps read as passed (engine.js qaPassedStatuses: In
+// Acceptance, a status QA sets on passing the ticket before people accept it
+// and move it to Done) is no send-back and nothing for the operator: { qa:
+// false, passed: true, at, status, why }, which the .sh resumes at QA.
+//
 // Prints { qa: false, why } — not QA's send-back — or { qa: true, status,
 // since, comments: [{ author, created, body }…] (newest first), send-back:
 // true|false, why }. Never fails: unreadable input is { qa: false, why }.
 import { readFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { qaPassedStatuses } from '../../control/engine.js';
 
 export const FAILED = /\bfail(s|ed|ing|ure|ures)?\b|\bnot (work|pass)(ing|es|ed)?\b|\bdo(es)?n['’]?t (work|pass)\b|\bdo(es)? not (work|pass)\b|\bbroken\b|\bbugs?\b|\bexpect(s|ed|ing)?\b[^\n]{0,160}\b(got|gets|getting|but|instead|returns?|returned)\b|\berrors?\b|\bregress(ion|ed)?\b|\bmissing\b|\bincorrect(ly)?\b|\bwrong\b/i;
 export const WAITING = /\bwaiting (on|for)\b|\bblocked (by|on)\b|\bdepends on\b|\bneeds? (an? |the )?(access|account|credentials?|permissions?|licen[cs]e|data)\b|\bno (access|account|credentials?|permissions?)\b|\buntil\b[^\n]{0,80}\b(deploy(ed)?|released?|merged|ready|available|back)\b|\bon hold (for|until|while)\b/i;
@@ -79,6 +85,14 @@ export function qaFeedback({ variation = {}, status = null, engine: name, engine
   // top-level move into the QA group, whose paired status that set was (the run inside starts after it).
   const entered = time(changes.slice(0, i).findLast(c => !c['sub-state-change'] && c['to-state'] === from && c['from-state'] !== from)?.timestamp);
   const testing = stepOf(top, from)?.['paired-ticket-system-status'] ?? 'In Testing';
+  // QA passed it: a status the QA steps wait on as passed, awaiting acceptance before Done (engine.js
+  // qaPassedStatuses: In Acceptance) — no send-back and nothing for the operator: back to QA Testing to wait
+  // (the .sh exits 0, the run done, the ticket following its return-to step, QA; sync_paired_status puts
+  // the passed status back on the ticket system rather than the QA step's In Testing).
+  const passed = [...new Set([stepOf(top, from), ...(all[last.engine]?.steps ?? [])].flatMap(qaPassedStatuses))];
+  if (qaStatus != null && passed.includes(qaStatus)) {
+    return { qa: false, passed: true, at, status: qaStatus, why: `QA passed the ticket: the ticket system said ${qaStatus} as it was blocked, a status QA Testing waits on until Done` };
+  }
   if (failed && failed.status === testing && (entered == null || (time(failed.at) ?? Infinity) >= entered)) {
     return { qa: true, at, status: qaStatus, since, comments: [], 'send-back': false, 'set-failed': true, error: failed.error ?? null,
       why: `the harness could not move the ticket to ${testing} in the ticket system (${failed.error ?? 'no reason given'}), so ${qaStatus ?? 'its status'} was never QA's` };

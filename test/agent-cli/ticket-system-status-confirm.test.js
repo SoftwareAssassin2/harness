@@ -197,7 +197,7 @@ test('grouped-qa: QA Testing goes to Confirm QA\'s Status, not straight to block
   assert.deepEqual(step('qa-testing')['exit-events'].map(e => e['move-to-state']), ['done', 'confirm-qa-status']);
   const confirm = step('confirm-qa-status');
   assert.equal(confirm['is-qa'], true);
-  assert.match(confirm.action.command, /ticket:refresh-ticket-system-status \{project\} \{work-item\} \{variation\} In Testing$/);
+  assert.match(confirm.action.command, /ticket:refresh-ticket-system-status \{project\} \{work-item\} \{variation\} In Testing --or In Acceptance$/);
   assert.deepEqual(confirm['exit-events'].map(e => [e.condition, e['move-to-state'], e.cause ?? null]), [
     [{ 'exit-code': 3 }, 'qa-testing', 'no-op-round'],
     [{ all: [{ 'exit-code': 0 }, { 'script-output': { status: 'Done' } }] }, 'done', null],

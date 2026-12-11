@@ -997,6 +997,38 @@ QA Testing confirms the status before it blocks. The sprint's
   beneath its top level is in no gap (`answersGap`), so gap resolution never
   takes the status the step is checking.
 
+QA Testing waits on QA's pass, too. QA often passes a ticket by moving it to
+an intermediate status that people own before Done (In Acceptance, product
+acceptance). Before, no step paired with it, so QA Testing read it as QA
+sending the ticket back: Confirm QA's Status, Blocked (whose On Hold replaced
+In Acceptance in Jira) and Blocked for Human, where Resolved only blocked
+again and pushed In Testing. Now an `is-qa` step lists the statuses QA passes
+a ticket with as `qa-passed-statuses` (engine.js `qaPassedStatuses`;
+`["In Acceptance"]` when an is-qa step lists none; validated: a list of
+names on an is-qa step, none a status its exits leave on):
+- QA Testing's exit towards Confirm QA's Status excludes them, so the ticket
+  waits there as it does on In Testing: a `none` step whose exits read the
+  status alone, no agent, no slot or seat (plan.js `waitsOutside`), not
+  Operator Needed, in no gap. Done then ends the group at done.
+- Confirm QA's Status is given them after `--or`
+  (`ticket:refresh-ticket-system-status … In Testing --or In Acceptance`):
+  Jira says one of them live, exit 3, a no-op round back to waiting. Only the
+  first status is ever set or retried by the harness.
+- `sync_paired_status` never moves the ticket system out of one on a move
+  into a QA step, or out of one into a quarantine step (Blocked, Blocked for
+  Human); and a ticket that entered quarantine from a QA step with one (its
+  `ticket-system-status-was`) gets it back, not In Testing, when it returns to
+  that step (Resolved, or a Blocked run that resumes it).
+- Read QA's Feedback reads a QA status that is one of them as QA passing the
+  ticket (exit 0, `qa-passed: true`): no send-back, no operator, no fix
+  attempt; the run is done and the ticket follows its return-to step back to
+  QA to wait for Done.
+
+A ticket already Blocked for Human on In Acceptance recovers with Resolved
+(`ticket:human-review <project> <KEY> <var> blocked-for-human Resolved ""`):
+control moves it back to QA, the ticket system goes back to In Acceptance and
+QA Testing waits. Have AI Try Again does the same through Read QA's Feedback.
+
 Blocked checks first (ASS-390 AC4). After counting its attempts and before
 any agent is dispatched, Check First (`check-first`, `ticket:recheck-block`,
 on the host, the VM kept running) re-runs the check the ticket failed: the

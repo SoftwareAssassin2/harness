@@ -456,7 +456,7 @@ const readsStatusAlone = c => {
   const [key, value] = Object.entries(c ?? {})[0] ?? [];
   return key === 'ticket-system-status' || (key === 'not' && readsStatusAlone(value)) || (key === 'all' && Array.isArray(value) && value.length > 0 && value.every(readsStatusAlone));
 };
-const statusExit = (condition, status) => readsStatusAlone(condition) && evaluateCondition(condition, { ticketSystemStatus: status });
+export const statusExit = (condition, status) => readsStatusAlone(condition) && evaluateCondition(condition, { ticketSystemStatus: status });
 
 // waitsOnTicketSystem(step) — a `none` step past planning, not done, whose
 // every exit reads the ticket system's status alone (readsStatusAlone): it
@@ -466,6 +466,16 @@ const statusExit = (condition, status) => readsStatusAlone(condition) && evaluat
 export const waitsOnTicketSystem = step => step?.action?.type === 'none' && step['is-planning-stage'] !== true && step['is-done'] !== true
   && (step['exit-events'] ?? []).length > 0 && step['exit-events'].every(e => readsStatusAlone(e.condition));
 
+// qaPassedStatuses(step) — the ticket-system statuses an is-qa step reads as QA passed, awaiting acceptance
+// before Done (its qa-passed-statuses; In Acceptance when it lists none): grouped-qa's QA Testing waits on
+// them as on In Testing (no agent, no seat), Confirm QA's Status sends the ticket back to wait on one
+// (ticket:refresh-ticket-system-status --or), ticket:qa-feedback never reads one as QA sending the ticket
+// back, and sprint.bash sync_paired_status never moves the ticket system out of one on a move into or out of
+// a QA step. [] for a step that is not is-qa.
+export const QA_PASSED_STATUSES = Object.freeze(['In Acceptance']);
+export const qaPassedStatuses = step => (step?.['is-qa'] !== true ? []
+  : Array.isArray(step['qa-passed-statuses']) ? step['qa-passed-statuses'] : [...QA_PASSED_STATUSES]);
+
 // answersGap(engine, variation, status, engines) — the ticket system's
 // `status`, not its step's pairing, is the variation's own sub-engine run's
 // to answer (ASS-224): beneath the top level (statusIn) it is at a step with
@@ -473,7 +483,8 @@ export const waitsOnTicketSystem = step => step?.action?.type === 'none' && step
 // or In Progress, grouped-qa's QA Testing on On Hold), or at a done step, its parent step about to move by its
 // own exits, or at a step marked is-qa (grouped-qa's Confirm QA's Status,
 // which reads the status from the ticket system itself: any status there is
-// QA's to have set, or the copy's to correct). Then there is no gap to
+// QA's to have set, or the copy's to correct; and QA Testing waiting on a
+// status QA passed the ticket with, qaPassedStatuses: In Acceptance). Then there is no gap to
 // resolve: runSteps moves it, detectGaps leaves it be.
 export const answersGap = (engine, variation, status, engines) => statusIn(engine, variation, engines).chain.slice(1)
   .some(({ step }) => step?.['is-done'] === true || step?.['is-qa'] === true || (step?.['exit-events'] ?? []).some(e => statusExit(e.condition, status)));
