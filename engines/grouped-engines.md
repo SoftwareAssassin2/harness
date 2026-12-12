@@ -1457,6 +1457,27 @@ Sonnet 5.5 too. A project's own engines under
 `data/projects/<project>/engines/` are the operator's: they follow the rule
 by hand, or rotate while they name none.
 
+## Production facts without the operator (production-query)
+
+When a project's `project.json` sets `production-query` (README, "Read-only
+production queries"), a fact only production data holds is no blocking
+question. Every agent on the ticket's VM, workstation or cloud VM is told so
+in its `{where}` (`dispatch.js productionQueryLine`). The prompts with the
+questions guidance (enrich-ac, write-test-plan, root-cause-analysis,
+write-execution-plan, generate-automated-tests, generate-solution and test,
+all `-grouped`) and Blocked's Troubleshoot (in the VM and on the host) and
+Classify carry `{production-query}`, which `prompt.bash fill_ticket` fills
+from `production-query.js productionQueryGuidance`. It says: query the fact
+yourself with `db:query`, read-only and bounded, record the query and what
+it showed in `change-log-<variation>.md`, and ask only when the data can't
+be reached that way or the question is a decision. A block that waits only
+on such a fact is not the operator's. For a project without the setting, or
+a run with no ticket, the paragraph is left out with its blank line.
+`db:query` runs on the Mac. A VM reaches it through the forwarder: its own
+project, ticket and variation, the SQL on stdin (`-`), `--env` at most. It
+logs every call to `db-queries-<variation>.md`, a file `work:write` and
+`work:append` refuse.
+
 ## Host agents give agent.sh its content by file (ASS-428)
 
 The rule: a host agent passes content to agent.sh by file, never by

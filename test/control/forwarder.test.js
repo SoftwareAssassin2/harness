@@ -279,11 +279,11 @@ test('ASS-180 AC5: the in-VM agent.sh forwards stdin for automated-tests:record 
   } finally { server.close(); }
 });
 
-test('ASS-180 AC5, ASS-182 AC1: the in-VM agent.sh takes_stdin lists exactly work:write, work:append, automated-tests:record, ticket:set-demo-plan and the three that once took a file (ticket:post-comment, ticket:set-acceptance-criteria, ticket:set-merge-request-plan), ASS-238\'s merge-request:update and :upload-image, and ASS-239\'s merge-request:reply', () => {
+test('ASS-180 AC5, ASS-182 AC1: the in-VM agent.sh takes_stdin lists exactly work:write, work:append, automated-tests:record, ticket:set-demo-plan and the three that once took a file (ticket:post-comment, ticket:set-acceptance-criteria, ticket:set-merge-request-plan), ASS-238\'s merge-request:update and :upload-image, ASS-239\'s merge-request:reply and db:query\'s SQL', () => {
   const script = readFileSync(CLIENT, 'utf8');
   const match = script.match(/takes_stdin\(\)[^\n]*case "\$1" in ([^)]+)\)/);
   assert.ok(match, 'takes_stdin case line not found');
-  assert.deepEqual(match[1].split('|').sort(), ['automated-tests:record', 'merge-request:reply', 'merge-request:update', 'merge-request:upload-image', 'ticket:add-merge-request', 'ticket:post-comment', 'ticket:set-acceptance-criteria', 'ticket:set-demo-plan', 'ticket:set-merge-request-plan', 'work:add-screenshot', 'work:append', 'work:write']);
+  assert.deepEqual(match[1].split('|').sort(), ['automated-tests:record', 'merge-request:reply', 'merge-request:update', 'merge-request:upload-image', 'ticket:add-merge-request', 'ticket:post-comment', 'ticket:set-acceptance-criteria', 'ticket:set-demo-plan', 'ticket:set-merge-request-plan', 'work:add-screenshot', 'work:append', 'work:write', 'db:query'].sort());
 });
 
 // ticket:add-merge-request was on the allowlist with "stdin": [3] but missing from takes_stdin, so from a VM or
@@ -410,7 +410,7 @@ test('ASS-298 AC2: a VM\'s work:write with a 5th argument — a path or "-" — 
 });
 
 // ASS-428: work:append, automated-tests:record, ticket:set-demo-plan and merge-request:create-fix took the same trailing file path, capped the same way.
-const CAPPED = { 'machine:restart-imminent': 0, 'work:write': 4, 'work:append': 4, 'automated-tests:record': 3, 'ticket:set-demo-plan': 3, 'merge-request:create-fix': 6, 'assignments:status-update': 2, 'agent-interaction:send-message': 3 };
+const CAPPED = { 'machine:restart-imminent': 0, 'work:write': 4, 'work:append': 4, 'automated-tests:record': 3, 'ticket:set-demo-plan': 3, 'merge-request:create-fix': 6, 'assignments:status-update': 2, 'agent-interaction:send-message': 3, 'db:query': 6 };
 test('ASS-298 AC2, ASS-428: the allowlist caps work:write at 4 arguments — { project: 0, ticket: 1, variation: 2, max-args: 4 } — and each other command with a trailing file path at its stdin form\'s count; no other rule carries max-args', () => {
   const allowlist = JSON.parse(readFileSync(join(ROOT, 'src', 'control', 'forwarder-allowlist.json'), 'utf8'));
   assert.deepEqual(allowlist['work:write'], { project: 0, ticket: 1, variation: 2, 'max-args': 4 });

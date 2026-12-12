@@ -182,6 +182,8 @@ export function createContext({ root, env = process.env, command, log = () => {}
     for (const p of state.projects) for (const e of p.switchedOffErrors) if (!ctx.memory.warned.has(`switched-off/${p.id}/${e}`)) { ctx.memory.warned.add(`switched-off/${p.id}/${e}`); ctx.log('error', `project ${p.id}: ${e}`); }
     // A wrong dev-environments (ASS-431: refused by loadState, devEnvironments null), each error logged once.
     for (const p of state.projects) for (const e of p.devEnvironmentsErrors) if (!ctx.memory.warned.has(`dev-environments/${p.id}/${e}`)) { ctx.memory.warned.add(`dev-environments/${p.id}/${e}`); ctx.log('error', `project ${p.id}: ${e}`); }
+    // A wrong production-query (db:query refuses every query, and no prompt names it, until it is put right), each error logged once.
+    for (const p of state.projects) for (const e of p.productionQueryErrors ?? []) if (!ctx.memory.warned.has(`production-query/${p.id}/${e}`)) { ctx.memory.warned.add(`production-query/${p.id}/${e}`); ctx.log('error', `project ${p.id}: ${e}`); }
     // An engine declaring keys the harness no longer reads (ASS-450: loadState's obsoleteEngineKeys, ignored), logged once per engine.
     for (const { file, keys } of state.obsoleteEngineKeys ?? []) if (!ctx.memory.warned.has(`obsolete/${file}`)) { ctx.memory.warned.add(`obsolete/${file}`); ctx.log('engines', `${file}: ${keys.join(', ')} ${keys.length === 1 ? 'is' : 'are'} obsolete and ignored (ASS-450: the ticket health check is removed); remove ${keys.length === 1 ? 'it' : 'them'}`); }
     // ASS-460: an engine that failed to read, standing at its last good copy (loadState's staleEngines), logged once per failure streak; once it reads again, said so.
