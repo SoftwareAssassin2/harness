@@ -90,6 +90,24 @@ nothing_named() {
 }
 [[ -n "$url" && "$url" != - && -n "$job" && "$job" != - ]] || nothing_named
 
+# The repository Troubleshoot named is its own text — a guess at the forge url from the checkout's folder name can
+# carry the wrong group (gitlab.com/acme/acme-ingest for gitlab.com/acme-group/acme-ingest: 404 Project Not Found).
+# The forge path is never taken from it when project.json lists the repository: it is mapped to the configured
+# repository's url — the same url (any case, .git, scheme or git@host: form), else the one repository whose last
+# path segment is the named one's (several: the one whose path ends with the named path) — and that url, with its
+# full namespace (nested subgroups too), is the one asked. A repository project.json does not list is asked as named.
+url="$(jq -r --arg u "$url" '
+  def norm: ascii_downcase | sub("\\.git$"; "") | sub("/+$"; "") | sub("^[a-z+]+://"; "") | sub("^[^@/]+@"; "") | sub("^(?<h>[^/:]+):(?=[^0-9])"; "\(.h)/");
+  def base: split("/") | last;
+  ($u | norm) as $n
+  | [.repositories[]? | .url // empty | select(type == "string" and . != "")] as $urls
+  | (first($urls[] | select(norm == $n))
+     // ([$urls[] | select((norm | base) == ($n | base))] as $same
+         | if ($same | length) == 1 then $same[0]
+           else ([$same[] | select(norm | endswith("/" + ($n | sub("^[^/]+/"; ""))))] | if length == 1 then .[0] else empty end) end)
+     // $u)
+  | sub("\\.git$"; "") | sub("/+$"; "")' "$projects/$project/project.json")"
+
 # Classify put the cause in the ticket's own branch (the run's own-branch: true): a failure its own change causes is
 # never expected on master, so master is not asked and no project bug is raised — exit 5, which grouped-blocked sends
 # to the own-branch fix (Check for an Own-Branch Fix Before the Operator). Its feedback reaches the operator only when

@@ -159,6 +159,36 @@ test('an own-branch cause (Classify\'s own-branch: true) is never a master bug â
   for (const extra of [[OTHER], []]) assert.equal((await f.check('p', GITLAB, 'db-pgtap', ...extra)).code, 0, `${extra}`);
 });
 
+test('the GitLab project asked is the configured repository\'s full path, never the group Troubleshoot guessed: a named repository is mapped to project.json\'s url (same url, else its last segment), its namespace URL-encoded, nested subgroups too', async () => {
+  const f = project();
+  const INGEST = 'https://gitlab.com/example-group/example-ingest', NESTED = 'https://gitlab.com/example-group/platform/data/example-loader';
+  f.edit(['projects', 'p', 'project.json'], p => { p.repositories = [{ url: `${INGEST}.git` }, { url: NESTED, 'work-space': { branch: 'main' } }]; });
+  const route = (path, ref) => {
+    f.forge.route('glab', new RegExp(`^api projects/${path}/pipelines\\?ref=${ref}&scope=finished&per_page=20 --hostname gitlab\\.com$`), { out: [{ id: 5, sha: 'sha5', web_url: 'p5' }] });
+    f.forge.route('glab', new RegExp(`^api projects/${path}/pipelines/5/jobs\\?per_page=100 --hostname gitlab\\.com$`), { out: [JOB('test', 'failed')] });
+  };
+  route('example-group%2Fexample-ingest', 'master');
+  route('example-group%2Fplatform%2Fdata%2Fexample-loader', 'main');
+  // The production case: the group dropped to the repository name's prefix (glab: 404 Project Not Found).
+  for (const named of ['https://gitlab.com/example/example-ingest', `${INGEST}.git/`, 'git@gitlab.com:example-group/example-ingest.git', 'example-ingest', 'HTTPS://GitLab.com/Example-Group/Example-Ingest']) {
+    const r = await f.check('p', named, 'test');
+    assert.equal(r.code, 0, `${named}: ${r.stderr}`);
+    assert.match(r.out['master-evidence'], /^https:\/\/gitlab\.com\/example-group\/example-ingest master: job test failed/, named);
+  }
+  for (const named of [NESTED, 'https://gitlab.com/example/example-loader', 'https://gitlab.com/example-group/example-loader']) {
+    const r = await f.check('p', named, 'test');
+    assert.equal(r.code, 0, `${named}: ${r.stderr}`);
+    assert.match(r.out['master-evidence'], /^https:\/\/gitlab\.com\/example-group\/platform\/data\/example-loader main: job test failed/, named);
+  }
+  const asked = forgeCalls(f).map(c => c.split('/pipelines')[0]);
+  assert.deepEqual([...new Set(asked)], ['api projects/example-group%2Fexample-ingest', 'api projects/example-group%2Fplatform%2Fdata%2Fexample-loader']);
+  // A repository project.json does not list is asked as named.
+  f.forge.route('glab', /pipelines\?/, { out: '404 Project Not Found', exit: 1 });
+  const r = await f.check('p', 'https://gitlab.com/other-group/other', 'test');
+  assert.equal(r.code, 4);
+  assert.match(f.forge.log('glab').at(-1), /^api projects\/other-group%2Fother\/pipelines/);
+});
+
 test('on the harness project a project issue is the harness\'s own backlog: nothing checked (exit 2), no forge asked', async () => {
   const f = project();
   f.edit(['harness.json'], h => { h['harness-project'] = 'p'; });
