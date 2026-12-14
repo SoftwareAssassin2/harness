@@ -312,3 +312,15 @@ test('ASS-234 AC3: vm:create recreates a reused VM cloned before the golden imag
   assert.equal(JSON.parse(r.stdout).created, true);
   assert.equal(clones(), 3);
 });
+
+// A VM stopped under vm:start (control's lifecycle stops the VM of a variation at Blocked or Blocked for Human, so one the
+// operator starts there by hand is stopped again within a tick, limactl then saying "instance … is stopped"): vm:start
+// says so and names vm:hold, never only "could not give <vm> its forwarder token".
+test('vm:start on a VM stopped under it says control stopped it and names vm:hold', async () => {
+  const l = lima();
+  l.mount();
+  await l.cli('vm:create', 'p', 'ABC-3', 'A');
+  l.v.inVm('sudo', `if [[ "$1" == tee && "$2" == */usr/local/bin/agent.sh ]]; then printf Stopped > '${join(l.v.instances, 'abc-3-a', 'status')}'; exit 1; fi; exec "$@"`);
+  await assert.rejects(l.cli('vm:start', 'p', 'ABC-3', 'A'), e => /abc-3-a stopped while it was being readied: control stops the VM of a variation at a step that does not run it.*\.\/agent\.sh vm:hold p ABC-3 A on/.test(e.stderr)
+    && /could not give abc-3-a its forwarder token and agent\.sh/.test(e.stderr));
+});

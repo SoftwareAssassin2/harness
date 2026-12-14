@@ -5,6 +5,7 @@
             "models": [
                 "claude-opus-5-5",
                 "claude-opus-5",
+                "claude-sonnet-5-5",
                 "claude-sonnet-5",
                 "claude-opus-4-8",
                 "claude-opus-4-7"
@@ -44,7 +45,7 @@
     "download-updates-interval-in-minutes": 4,
     "harness-project": "harness",
     "max-tickets-in-grooming": 5,
-    "forwarder-port": 7787,
+    "forwarder-port": 7797,
     "vm-disk-limit-gb": 500,
     "disk-free-warn-gb": 50,
     "disk-free-hold-gb": 15,
@@ -52,6 +53,7 @@
     "memory-need-floor-gib": 4,
     "api-monthly-budget-usd": 50,
     "max-spend-per-ticket-usd": 25,
+    "stronger-model": "claude-sonnet-5-5",
     "model-prices": {
         "claude-opus-5-5": {
             "input": 4,
@@ -64,6 +66,12 @@
             "output": 25,
             "cache-read": 0.5,
             "cache-write": 6.25
+        },
+        "claude-sonnet-5-5": {
+            "input": 2,
+            "output": 10,
+            "cache-read": 0.1,
+            "cache-write": 2.5
         },
         "claude-sonnet-5": {
             "input": 2,

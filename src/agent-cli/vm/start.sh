@@ -79,6 +79,13 @@ if machine_remote "$recorded"; then   # ASS-481: a cloud VM's (cloud-vm:…) as 
   exit
 fi
 vm="$(vm_name "$key" "$variation")"
+# stopped_under_it — said when the VM is no longer running after a step on it failed: control's VM lifecycle stops a VM
+# whose variation's step does not run it (Blocked, Blocked for Human, paused), so one started by hand there is stopped
+# again within a tick, and limactl says "instance … is stopped". vm:hold keeps it running for the operator.
+stopped_under_it() {
+  [[ "$(machine_status "$vm" 2>/dev/null)" != Running ]] || return 0
+  echo "vm:start: $vm stopped while it was being readied: control stops the VM of a variation at a step that does not run it (Blocked, Blocked for Human, paused); to keep it running for work by hand: ./agent.sh vm:hold $project $key $variation on" >&2
+}
 status="$(machine_status "$vm" 2>/dev/null)" || { echo "vm:start: no VM $vm; vm:create makes it" >&2; exit 1; }
 forwarder="$(jq -r '.["forwarder-port"] // empty' "$harness_file")"
 [[ "$forwarder" =~ ^[0-9]+$ ]] || { echo "vm:start: harness.json has no forwarder-port" >&2; exit 1; }
@@ -109,7 +116,7 @@ mkdir -p "$(dirname "$tokens_file")"
   | machine_run "$vm" -- bash -c 'set -e; R="${HARNESS_VM_ROOT-}"; umask 077; IFS= read -r t; IFS= read -r u
       printf "%s\n" "$t" > "$R/run/harness/agent-token"; printf "%s\n" "$u" > "$R/run/harness/agent-url"
       sudo tee "$R/usr/local/bin/agent.sh" >/dev/null; sudo chmod 0755 "$R/usr/local/bin/agent.sh"' \
-  || { echo "vm:start: could not give $vm its forwarder token and agent.sh" >&2; exit 1; }
+  || { stopped_under_it; echo "vm:start: could not give $vm its forwarder token and agent.sh" >&2; exit 1; }
 
 folder="$(jq -r '.["golden-image"].folder // empty' "$projects/$project/project.json")"
 [[ -z "$folder" || "$folder" == /* ]] || folder="$root/$folder"

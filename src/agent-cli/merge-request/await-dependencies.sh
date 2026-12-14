@@ -71,7 +71,10 @@ set -euo pipefail
 #      build-failed this step already sent at that head (its kept needs had
 #      it), nothing acted on since (feedback-acted), is not sent again: polled
 #      (2), the operator told a new commit sends it back (ASS-523: a reply alone
-#      is no change). A draft or an approval alone is no agent's to act
+#      is no change) — unless its failed pipeline is another than the one
+#      recorded at the round's start (build-failed-pipeline, MR_PIPELINE: one
+#      that failed after the round, a retry's say), which no agent has seen:
+#      sent once more (4). A draft or an approval alone is no agent's to act
 #      on: still 2, polled — unless merged early (5). Nor (ASS-482) is a
 #      build-failed whose pipeline has no failed job or bridge to show
 #      (mr_failed_jobs: [] — a canceled one, say): polled (2), the operator
@@ -210,9 +213,10 @@ for at in $(jq -r '[.[].at] | unique | .[]' <<< "$waiting"); do
     if jq -e 'any(.reasons[]; . == "build-failed")' <<< "$view" >/dev/null; then jobs="$(mr_failed_jobs "$command" "$at" "$view")"; fi
     comments="$(mr_review_comments "$command" "$at" "$project")"
   fi
-  found="$(jq -c --arg at "$at" --argjson view "$view" --argjson jobs "$jobs" --arg approvals "$approvals" --argjson comments "$comments" --argjson mrs "$MRS" --argjson own "$OWN" --argjson kept "$kept" '
+  found="$(jq -c --arg at "$at" --argjson view "$view" --argjson jobs "$jobs" --arg approvals "$approvals" --argjson comments "$comments" --argjson mrs "$MRS" --argjson own "$OWN" --argjson kept "$kept" "$MR_PIPELINE"'
     ($mrs[$at | tonumber]) as $d
     | ($jobs != [] and $view != null and $view.head != null and $d["checked-head"] == $view.head and $d["feedback-acted"] != true
+       and ($d["build-failed-pipeline"] == null or $d["build-failed-pipeline"] == ($view | pipeline_seen))
        and any($kept[]; .id == $d.id and (.needs | index("build-failed")))) as $left
     | ($left and $view["held-threads"] != null) as $operator
     | .[$at] = { jobs: $jobs, pipeline: ($view.pipeline.url // null), approvals: $approvals, from: [$comments[].author] | unique, count: ($comments | length),
@@ -324,13 +328,17 @@ fi
 
 # Feedback of its own to act on (ASS-361): to Address Merge Request Feedback, told which in its execution plan.
 if [[ -n "$ours" ]]; then
-  # The round's start (ASS-505, as merge-request:check): each Open one's head its checked-head, feedback-acted cleared.
+  # The round's start (ASS-505, as merge-request:check): each Open one's head its checked-head, feedback-acted cleared;
+  # a failed one's pipeline its build-failed-pipeline (MR_PIPELINE), so another failed pipeline at that head, one the
+  # round never saw (a retry's, say), is not "left" but sent once more.
   while IFS=$'\t' read -r i fields; do
     set_merge_request "$command" "$project" "$key" "$variation" "$i" "$fields"
-  done < <(jq -r --argjson views "$VIEWS" '
+  done < <(jq -r --argjson views "$VIEWS" "$MR_PIPELINE"'
     range(length) as $i | .[$i] as $m | $views[$i] as $v
-    | select($m.status == "Open" and $v != null and $v.head != null and ($m["checked-head"] != $v.head or $m["feedback-acted"] != null))
-    | [$i, ({ "checked-head": $v.head, "feedback-acted": null } | tojson)] | @tsv' <<< "$MRS")
+    | ($v != null and any($v.reasons[]?; . == "build-failed")) as $red
+    | select($m.status == "Open" and $v != null and $v.head != null
+        and ($m["checked-head"] != $v.head or $m["feedback-acted"] != null or ($red and $m["build-failed-pipeline"] != ($v | pipeline_seen))))
+    | [$i, ({ "checked-head": $v.head, "feedback-acted": null } + (if $red then { "build-failed-pipeline": ($v | pipeline_seen) } else {} end) | tojson)] | @tsv' <<< "$MRS")
   plan_note "$project" "$key" "$variation" "$ours, and another repository's merge request of this ticket waits on it: to Address Merge Request Feedback to act on it (merge-request:view lists its threads, comments and failed jobs)."
   exit 4
 fi

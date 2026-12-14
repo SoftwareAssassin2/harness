@@ -71,6 +71,8 @@ const defaults = {
   // ASS-384: not shown to be the ticket's own branch — the paths after check-on-master as before.
   'own-branch-or-obstacle': { exitCode: 3, scriptOutput: { 'own-branch-fix': false, 'own-branch-why': 'Classify did not put the cause in the ticket\'s own branch' } },
   'own-branch-or-human': { exitCode: 3, scriptOutput: { 'own-branch-fix': false, 'own-branch-why': 'Classify did not put the cause in the ticket\'s own branch' } },
+  // Not QA sending the ticket back (Read QA's Feedback, ticket:qa-feedback exit 3): Check First goes on as before.
+  'qa-feedback': { exitCode: 3, scriptOutput: { 'qa-sent-back': false, 'qa-why': 'it was blocked at build/automated-testing, no QA step' } },
   // ASS-390: the blocked step still fails on re-check (Check First), so Troubleshoot goes on as before.
   'check-first': { exitCode: 3, scriptOutput: { rechecked: true, recheck: { at: 'build/automated-testing', command: './agent.sh automated-tests:verify-success p X-1 A', exit: 1, output: 'F' } } },
   // ASS-390 AC2/AC6: Repair Project's fix merge request opened, waited on and merged.
@@ -87,7 +89,7 @@ const defaults = {
   'verify-image': { exitCode: 0, scriptOutput: { 'needs-fix': false, rechecked: true, 'recheck-passed': true, summary: 'Passed on re-check; nothing to fix', recheck: { at: 'build/automated-testing', command: 'c', exit: 0 }, 'image-verified': true } },
 };
 const issue = value => ({ classify: { structuredOutput: { issue: value, reasoning: 'R' } } });
-const steps = run => run.trail.filter(id => !['find-where', 'check-first'].includes(id));
+const steps = run => run.trail.filter(id => !['find-where', 'check-first', 'qa-feedback'].includes(id));
 
 // Where the ticket goes once its Blocked run ends there: its return-to-state (build), or Blocked for Human.
 const parent = (top, run) => {
@@ -380,7 +382,7 @@ test('AC7: when no fix ticket can be raised or waited on, the ticket never resum
 // ASS-418: Classify (a host agent) and Check on the Latest Master (a forge read) need no VM, so they stop it.
 test('ASS-75, ASS-240 AC2, ASS-418: the grouped Blocked runs its VM where it works in it — from its first step (count-attempts), troubleshooting and repairing — and stops it for Classify and Check on the Latest Master', () => {
   const vm = engines['grouped-blocked'].steps.filter(s => s.vm).map(s => [s.id, s.vm]);
-  assert.deepEqual(vm, [['count-attempts', 'running'], ['check-first', 'running'], ['find-where', 'running'], ['troubleshoot', 'running'], ['classify', 'stopped'], ['check-on-master', 'stopped'], ['own-branch-or-obstacle', 'running'], ['own-branch-or-human', 'running'], ['catch-up-base', 'running'] /* ASS-509: its branches in the VM */, ['plan-obstacle-fix', 'running'],
+  assert.deepEqual(vm, [['count-attempts', 'running'], ['qa-feedback', 'running'], ['check-first', 'running'], ['find-where', 'running'], ['troubleshoot', 'running'], ['classify', 'stopped'], ['check-on-master', 'stopped'], ['own-branch-or-obstacle', 'running'], ['own-branch-or-human', 'running'], ['catch-up-base', 'running'] /* ASS-509: its branches in the VM */, ['plan-obstacle-fix', 'running'],
     ['find-where-to-repair-project', 'running'], ['repair-project', 'running'], ['add-repository', 'running'], ['repair-environment', 'running'],
     ['repair-vm', 'running'], ['rebuild-source', 'running'],   // ASS-427: the VM fixed in place from the Mac (vm:run), kept running on to Verify
     ['verify-image', 'running']]);   // ASS-392: the failing check re-run on the ticket's VM from the repaired image
@@ -506,8 +508,8 @@ test('ASS-384 AC1: not on the latest master (passed there, or not proven) and in
     assert.deepEqual([step.action.type, step.action.command, step['record-script-output'], step.vm, step['run-location']],
       ['script', './agent.sh ticket:own-branch-fix {project} {work-item} {variation} {run}', true, 'running', undefined], id);
   }
-  assert.deepEqual([0, 3, 4, 1].map(code => nextState(stepOf(engines['grouped-blocked'], 'check-on-master'), engines['grouped-blocked'], { exitCode: code }, []).to),
-    ['create-fix-ticket', 'own-branch-or-obstacle', 'own-branch-or-human', 'blocked-for-human'], 'exit 1 (a failed check) as before');
+  assert.deepEqual([0, 3, 4, 5, 1].map(code => nextState(stepOf(engines['grouped-blocked'], 'check-on-master'), engines['grouped-blocked'], { exitCode: code }, []).to),
+    ['create-fix-ticket', 'own-branch-or-obstacle', 'own-branch-or-human', 'own-branch-or-human', 'blocked-for-human'], 'exit 5 (own branch, master not checked) to the own-branch fix; exit 1 (a failed check) as before');
   for (const [check, via] of [[NOT_ON_MASTER, 'own-branch-or-obstacle'], [UNKNOWN, 'own-branch-or-human']]) {
     const run = walk('grouped-blocked', ownBranch(check));
     assert.deepEqual(run.trail.slice(-4), ['classify', 'check-on-master', via, 'done'], via);
@@ -542,6 +544,30 @@ test('ASS-384 AC3/AC4: a failure on the latest master still raises a project bug
   // A command that fails is no own-branch fix either.
   assert.deepEqual(walk('grouped-blocked', { ...ownBranch(UNKNOWN), 'own-branch-or-human': { exitCode: 1 } }).trail.slice(-1), ['blocked-for-human']);
   assert.deepEqual(walk('grouped-blocked', { ...ownBranch(NOT_ON_MASTER), 'own-branch-or-obstacle': { exitCode: 1 } }).trail.slice(-7, -5), ['own-branch-or-obstacle', 'plan-obstacle-fix']);
+});
+
+// Classify project, own-branch true: check-on-master asks no forge (exit 5, not-checked) — an own-branch cause is never a
+// master bug — and the run goes to the own-branch fix, not to "not proven on master". Modelled on a block from a Release
+// loop (team-code-review → address-merge-request-feedback → ensure-auto-merge out of visits) over a merge request whose
+// CI kept failing on the ticket's own change to a test script.
+const OWN = { exitCode: 5, scriptOutput: { 'on-master': 'not-checked', 'master-evidence': 'Classify put the cause in this ticket\'s own branch: a failure its own change causes is not expected on master, so it was not checked',
+  'ai-feedback-short': 'Own-branch failure not shown: no project bug raised', 'ai-feedback-long': 'L' } };
+
+test('own branch, master not checked (check-on-master exit 5): the own-branch fix, never a project bug or "not proven on master" — shown, the ticket resumes at Build, its visit counts restarted, even blocked by a Release loop; not shown, Blocked for Human saying the own-branch failure was not shown', () => {
+  const run = walk('grouped-blocked', ownBranch(OWN));
+  assert.deepEqual(run.trail.slice(-4), ['classify', 'check-on-master', 'own-branch-or-human', 'done']);
+  assert.ok(!run.trail.includes('create-fix-ticket'), 'no project bug raised');
+  assert.equal(run.output['own-branch-fix'], true);
+  assert.equal(run.output['ai-feedback-short'], null, 'the not-shown feedback cleared, the ticket not the operator\'s');
+  assert.equal(clearCause({ subEngineState: run.end, structuredOutput: run.output })?.cause, 'own-branch-fix', 'the move restarts the visit counts');
+  const top = 'harness-development-grouped', facts = { subEngineDone: true, subEngineState: run.end, structuredOutput: run.output };
+  const loop = [{ 'from-state': 'build', 'to-state': 'test' }, { 'from-state': 'test', 'to-state': 'review' }, { 'from-state': 'review', 'to-state': 'release' },
+    ...Array.from({ length: 3 }, () => ({ 'from-state': 'release', 'to-state': 'release' })), { 'from-state': 'release', 'to-state': 'blocked' }];
+  assert.equal(nextState(stepOf(engines[top], 'blocked'), engines[top], facts, loop).to, 'build', 'back to Build, upstream of the Release it blocked in');
+  const notShown = { exitCode: 3, scriptOutput: { 'own-branch-fix': false, 'own-branch-why': 'x is not one the branch master in api adds or changes' } };
+  const human = walk('grouped-blocked', { ...ownBranch(OWN), 'own-branch-or-human': notShown });
+  assert.deepEqual(human.trail.slice(-3), ['check-on-master', 'own-branch-or-human', 'blocked-for-human']);
+  toHuman('grouped-blocked', human, /^Own-branch failure not shown/);
 });
 
 test('ASS-384 AC2: own-branch fixes count toward the fix-attempt budget — at 3, count-attempts sends the ticket to Blocked for Human saying the own-branch fix was tried', () => {
@@ -586,13 +612,37 @@ test('ASS-390 AC4: Check First re-runs the blocked step\'s failing check before 
   assert.deepEqual([step.action.type, step.action.command, step['record-script-output'], step.vm, step['run-location']],
     ['script', './agent.sh ticket:recheck-block {project} {work-item} {variation}', true, 'running', undefined], 'on the host, its VM kept running for a check that runs there');
   const passed = walk('grouped-blocked', { 'check-first': { exitCode: 0, scriptOutput: { 'needs-fix': false, rechecked: true, 'recheck-passed': true, summary: 'Passed on re-check; nothing to fix', recheck: { at: 'build/automated-testing', command: 'c', exit: 0 } } } });
-  assert.deepEqual(passed.trail, ['count-attempts', 'check-first', 'done'], 'no agent dispatched');
+  assert.deepEqual(passed.trail, ['count-attempts', 'qa-feedback', 'check-first', 'done'], 'no agent dispatched');
   assert.equal(passed.output.summary, 'Passed on re-check; nothing to fix');
   resumes('grouped-blocked', passed);
   assert.match(blockHistory({ blocks: [{ ...passed.output, 'ended-at': 'done' }] }), /Ended: passed on re-check, nothing to fix, resumed — blocked again\./, 'the next stay learns it');
-  for (const code of [3, 1]) assert.deepEqual(walk('grouped-blocked', { 'check-first': { exitCode: code } }).trail.slice(0, 4), ['count-attempts', 'check-first', 'find-where', 'troubleshoot'], `exit ${code}`);
+  for (const code of [3, 1]) assert.deepEqual(walk('grouped-blocked', { 'check-first': { exitCode: code } }).trail.slice(0, 5), ['count-attempts', 'qa-feedback', 'check-first', 'find-where', 'troubleshoot'], `exit ${code}`);
   // At 3 fix attempts it never re-checks: the operator first.
   assert.deepEqual(walk('grouped-blocked', { 'count-attempts': { exitCode: 3, scriptOutput: { 'ai-feedback-short': '3 fix attempts failed' } } }).trail, ['count-attempts', 'blocked-for-human']);
+});
+
+// QA sending the ticket back (grouped-qa's qa-testing, is-qa, exits to blocked on a status QA set): Read QA's Feedback
+// (ticket:qa-feedback) before anything else. QA's comment reporting failed criteria or tests: back to build, as an own-branch
+// fix (source qa: the visit counts restarted, counted as a fix attempt); no comment or a wait outside the code: Blocked for
+// Human with QA's comment; not QA's block: Check First as before.
+test('a block from QA Testing reads QA\'s feedback first: failed acceptance criteria send the ticket back to Build as an own-branch fix; no comment or a wait outside the code is Blocked for Human with QA\'s comment; any other block goes on to Check First', () => {
+  const step = stepOf(engines['grouped-blocked'], 'qa-feedback');
+  assert.deepEqual([step.action.type, step.action.command, step['record-script-output'], step['run-location']], ['script', './agent.sh ticket:qa-feedback {project} {work-item} {variation}', true, undefined], 'on the host');
+  assert.equal(stepOf(engines['grouped-qa'], 'qa-testing')['is-qa'], true, 'the QA step it reads blocks from');
+  const sentBack = { exitCode: 0, scriptOutput: { 'own-branch-fix': true, 'own-branch-source': 'qa', 'qa-sent-back': true, 'qa-status': 'In Progress', 'qa-comment': 'Acceptance Criteria Test: fail (AC2)', summary: 'QA sent it back (In Progress): Acceptance Criteria Test: fail (AC2)', 'resume-at': 'build', 'ai-feedback-short': null, 'ai-feedback-long': null } };
+  const back = walk('grouped-blocked', { 'qa-feedback': sentBack });
+  assert.deepEqual(back.trail, ['count-attempts', 'qa-feedback', 'done'], 'no agent dispatched');
+  for (const top of TOPS['grouped-blocked'].filter(t => stepOf(engines[t], 'qa'))) {   // the engines with a QA step
+    const facts = { subEngineDone: true, subEngineState: back.end, structuredOutput: back.output };
+    assert.equal(nextState(stepOf(engines[top], 'blocked'), engines[top], facts, [{ 'from-state': 'qa', 'to-state': 'blocked' }]).to, 'build', `${top}: back to Build, upstream of QA`);
+    assert.deepEqual(clearCause(facts), { cause: 'own-branch-fix' }, 'its visit counts restarted');
+  }
+  assert.match(blockHistory({ blocks: [{ ...back.output, 'ended-at': 'done' }] }), /Ended: QA sent it back \(In Progress: Acceptance Criteria Test: fail \(AC2\)\): sent back to fix it, at build, resumed — blocked again\./);
+  const held = walk('grouped-blocked', { 'qa-feedback': { exitCode: 4, scriptOutput: { 'qa-sent-back': false, 'qa-status': 'On Hold', 'qa-comment': 'waiting for an account', summary: 'QA set On Hold: waiting for an account', 'ai-feedback-short': 'QA set On Hold: waiting for an account', 'ai-feedback-long': 'L' } } });
+  assert.deepEqual(held.trail, ['count-attempts', 'qa-feedback', 'blocked-for-human']);
+  toHuman('grouped-blocked', held, /^QA set On Hold: waiting for an account$/);
+  assert.match(problemOf({ id: 'r', project: 'example', parent: { 'work-item': 'X-1', variation: 'A' }, 'structured-output': held.output }, []), /QA: moved it off In Testing to On Hold, saying:\n {4}waiting for an account/, 'Blocked\'s prompts see QA\'s status and comment, not only On Hold');
+  for (const code of [3, 1]) assert.deepEqual(walk('grouped-blocked', { 'qa-feedback': { exitCode: code } }).trail.slice(0, 3), ['count-attempts', 'qa-feedback', 'check-first'], `exit ${code}`);
 });
 
 test('ASS-390 AC2: a project issue not on the latest master and not the ticket\'s own branch goes to Repair Project — in the VM, or on the host before it is set up — not to Repair Environment; fixed, it waits on the fix merge request; not shown to work, Blocked for Human with what it tried', () => {

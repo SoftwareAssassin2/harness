@@ -280,3 +280,45 @@ test('ASS-492: a missing change not shown to be the ticket\'s own work — Class
     assert.ok(!existsSync(s.plan));
   }
 });
+
+// The VM's checkout left on its base (a Release step's end, a fresh VM): HEAD shows nothing of the ticket's branch, so
+// the branch of each of its merge requests there still to merge is read too — local, or origin's fetched — and, the VM
+// showing none of it, the open merge request's diff on its forge. Modelled on a block from a Release loop over a merge
+// request whose CI kept failing on the ticket's own change to a test script: Classify said own-branch, the VM was on
+// master, and the run went to the operator as "not proven on master".
+const offBranch = s => { git(s.own, 'checkout', '-q', 'main'); };
+const dropBranch = s => { git(s.own, 'branch', '-q', '-D', 'change/ABC-3-1'); git(s.own, 'update-ref', '-d', 'refs/remotes/origin/change/ABC-3-1'); };
+
+test('the VM on its base, the ticket\'s branch a local one not checked out — its own code all the same: the own-branch fix, nothing planned', async () => {
+  const s = setup();
+  offBranch(s);
+  const out = JSON.parse((await s.fix()).stdout);
+  assert.deepEqual([out['own-branch-fix'], out['own-branch-source'], out['merge-request-planned'], out['resume-at']], [true, 'branch', null, 'build']);
+  assert.match(out['own-branch-why'], /^db\/V27__events\.sql is one the branch change\/ABC-3-1 in harness adds or changes/);
+  assert.match(s.read(), /the failure is in this ticket's own branch change\/ABC-3-1, which adds or changes db\/V27__events\.sql/);
+});
+
+test('the VM on its base, the ticket\'s branch only on origin — fetched and read: the own-branch fix', async () => {
+  const s = setup();
+  git(s.own, 'push', '-q', 'origin', 'change/ABC-3-1');
+  offBranch(s); dropBranch(s);
+  const out = JSON.parse((await s.fix()).stdout);
+  assert.deepEqual([out['own-branch-fix'], out['own-branch-source']], [true, 'branch']);
+  assert.match(out['own-branch-why'], /change\/ABC-3-1 in harness adds or changes/);
+});
+
+test('the VM showing no branch of it, the open merge request\'s diff on the forge holds the failing file — the own-branch fix; holding it not, exit 3 naming each branch read', async () => {
+  const OPEN = [{ ...row(1, HUB, 'Open', '#7', 'main'), branch: 'change/ABC-3-1' }];
+  const files = /^api repos\/o\/harness\/pulls\/7\/files\?per_page=100 --paginate$/;
+  const hit = withForge([['gh', files, { out: [{ filename: 'db/V27__events.sql' }] }]], OPEN, FOUND);
+  offBranch(hit.s); dropBranch(hit.s);
+  const out = JSON.parse((await hit.s.fix()).stdout);
+  assert.deepEqual([out['own-branch-fix'], out['own-branch-source'], out['merge-request-planned']], [true, 'branch', null]);
+  assert.match(out['own-branch-why'], /^db\/V27__events\.sql is one the branch change\/ABC-3-1 in harness adds or changes/);
+  const miss = withForge([['gh', files, { out: [{ filename: 'db/other.sql' }] }]], OPEN, FOUND);
+  offBranch(miss.s); dropBranch(miss.s);
+  const e = await miss.s.refused();
+  assert.equal(e.code, 3, e.stderr);
+  assert.match(JSON.parse(e.stdout)['own-branch-why'], /db\/V27__events\.sql is not one the branch main in harness adds or changes; none of its merge requests in harness adds or changes it/);
+  assert.ok(!existsSync(miss.s.plan));
+});

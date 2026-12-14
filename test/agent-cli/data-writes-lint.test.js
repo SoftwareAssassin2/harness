@@ -127,6 +127,7 @@ const ALLOWED = {
     '"$out"': 'retried\'s <stdout-file>, always one in its temp folder of its own (mktemp -d)',
   },
   'src/agent-cli/workstation/on-workstation/pull-images.sh': { '"$config/config.json"': 'runs on a GCP workstation: the run\'s own Docker config, in a temp folder of its own (mktemp -d, 0700), removed at the end (ASS-472)' },
+  'src/agent-cli/workstation/on-workstation/step-trees.sh': { '"$2/$3"': 'run in the machine (a workstation or VM): an empty marker for each repository fetched up front, in a temp folder of its own (mktemp -d), removed at exit' },
   'src/agent-cli/workstation/on-workstation/git-hooks.sh': { '"$hd/$name.tmp"': 'run in the machine (a workstation or VM): a repository\'s git hook wrapper, written beside it and renamed over it (ASS-468)' },
   'src/agent-cli/vm/refresh-repositories.sh': { '"$tmp/out"': 'a temp folder of its own (mktemp -d): each attempt\'s output (ASS-396)' },
   'src/agent-cli/project/check-on-master.sh': { '"$why"': 'a temp file of its own' },

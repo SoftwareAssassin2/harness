@@ -26,7 +26,7 @@ const hasInOrder = (actual, expected, message = '') => assert.ok(inOrder(actual,
 const GROUPS = {
   setup: ['check-setup-complete', 'create-vm', 'mark-setup-complete'],
   plan: ['enrich-ac', 'root-cause-analysis', 'review-root-cause-analysis', 'write-execution-plan', 'write-test-plan', 'enrich-automated-test-data', 'review-plan'],
-  build: ['refresh-repositories', 'generate-automated-tests', 'generate-solution', 'await-dependencies', 'refresh-before-testing', 'check-numbered-files', 'automated-testing', 'ci-checks', 'code-review', 'security-review'],   // check-numbered-files: ASS-385
+  build: ['refresh-repositories', 'generate-automated-tests', 'generate-solution', 'check-solution-change', 'await-dependencies', 'refresh-before-testing', 'check-numbered-files', 'automated-testing', 'ci-checks', 'code-review', 'security-review'],   // check-numbered-files: ASS-385
   test: ['local-testing', 'steps-to-test'],
   document: ['update-documentation', 'update-merge-request-details', 'check-merge-request-details', 'add-screenshots-to-merge-request'],
   review: ['explain-the-change', 'risk-assessment', 'token-expense-check', 'payment-gate', 'variation-selection'],   // ASS-314: Human Review gone, risk-assessment straight on to the token expense check
@@ -75,8 +75,8 @@ test('AC1: every step of the current engines is mirrored in its group — action
       assert.equal(s['max-visits'], ['write-test-plan', 'enrich-automated-test-data', 'review-plan'].includes(old.id) ? old['max-visits'] + 1 : old['max-visits'], old.id);
       // ASS-118 AC4: Risk Assessment always goes on, its shortcut past the gate gone; ASS-314: on to the Token Expense Check, grouped-review's Human Review removed.
       if (old.id === 'risk-assessment') assert.deepEqual(s['exit-events'].map(e => [e.condition, e['move-to-state']]), [[{ 'turn-complete': true }, 'token-expense-check']]);
-      // ASS-151: a human step's fast-tracked exit is the grouped engines' own; ASS-162: so is Automated Testing's exit 4 (the tests list missing) back to Generate Automated Tests; ASS-224: so is Team Code Review's merged one, ASS-351: and its approval-wait-expired one, ASS-516: and its all-closed one, ASS-523: and its operator-needed one; ASS-282: so is QA Testing's to blocked on a status QA parks the ticket at.
-      else assert.deepEqual(s['exit-events'].filter(e => !Object.hasOwn(e.condition, 'fast-tracked') && !(old.id === 'automated-testing' && e.condition['exit-code'] === 4) && !(old.id === 'team-code-review' && /"(merged|approval-wait-expired|all-closed|operator-needed)"/.test(JSON.stringify(e.condition))) && !(old.id === 'qa-testing' && e['move-to-state'] === 'blocked')).map(e => e.condition), old['exit-events'].map(e => e.condition), old.id);
+      // ASS-151: a human step's fast-tracked exit is the grouped engines' own; ASS-162: so is Automated Testing's exit 4 (the tests list missing) back to Generate Automated Tests; ASS-224: so is Team Code Review's merged one, ASS-351: and its approval-wait-expired one, ASS-516: and its all-closed one, ASS-523: and its operator-needed one; ASS-282: so is QA Testing's to blocked on a status QA parks the ticket at, now through Confirm QA's Status (the status read again from the ticket system first).
+      else assert.deepEqual(s['exit-events'].filter(e => !Object.hasOwn(e.condition, 'fast-tracked') && !(old.id === 'automated-testing' && e.condition['exit-code'] === 4) && !(old.id === 'team-code-review' && /"(merged|approval-wait-expired|all-closed|operator-needed)"/.test(JSON.stringify(e.condition))) && !(old.id === 'qa-testing' && ['blocked', 'confirm-qa-status'].includes(e['move-to-state']))).map(e => e.condition), old['exit-events'].map(e => e.condition), old.id);
       assert.equal(s['paired-ticket-system-status'], undefined, `${old.id}: only the top level pairs (ASS-67)`);
     }
     for (const id of REMOVED) assert.ok(stepOf(engines[current], id), `${current} still has ${id}`);
@@ -193,7 +193,7 @@ test('AC3: the Payment Gate\'s Rejected re-enters Plan at Write Execution Plan',
 
 test('AC3: Local Testing\'s Rejected re-enters Build at Generate Solution; in example so does Team Code Review sending the ticket back In Progress', () => {
   const tested = walk('harness-development-grouped', { 'grouped-local-testing/test': [{ structuredOutput: { 'is-approved': false } }, {}] });
-  assert.deepEqual(after(tested, 'grouped-local-testing/done').slice(0, 7), ['grouped-test/rebuild', 'harness-development-grouped/build', 'grouped-build/generate-solution', 'grouped-build/await-dependencies', 'grouped-build/refresh-before-testing', 'grouped-build/check-numbered-files', 'grouped-build/automated-testing']);
+  assert.deepEqual(after(tested, 'grouped-local-testing/done').slice(0, 8), ['grouped-test/rebuild', 'harness-development-grouped/build', 'grouped-build/generate-solution', 'grouped-build/check-solution-change', 'grouped-build/await-dependencies', 'grouped-build/refresh-before-testing', 'grouped-build/check-numbered-files', 'grouped-build/automated-testing']);
   assert.equal(tops(tested).at(-1), 'done');
   const reviewed = walk('example-development-grouped', {
     'grouped-release-example/team-code-review': [{ ticketSystemStatus: 'In Progress' }, MERGED], 'grouped-qa/qa-testing': { ticketSystemStatus: 'Done' } });
@@ -203,7 +203,7 @@ test('AC3: Local Testing\'s Rejected re-enters Build at Generate Solution; in ex
 
 test('AC3: loops within a group stay in it — a rejected code review rebuilds there; a step looping past its max-visits ends the group at Blocked, and the group step sends the ticket to the top level\'s Blocked', () => {
   const reviewed = walk('harness-development-grouped', { 'grouped-build/code-review': [{ structuredOutput: { 'is-approved': false } }, {}] });
-  assert.deepEqual(after(reviewed, 'grouped-build/code-review').slice(0, 5), ['grouped-build/generate-solution', 'grouped-build/await-dependencies', 'grouped-build/refresh-before-testing', 'grouped-build/check-numbered-files', 'grouped-build/automated-testing']);
+  assert.deepEqual(after(reviewed, 'grouped-build/code-review').slice(0, 7), ['grouped-build/note-send-back', 'grouped-build/generate-solution', 'grouped-build/check-solution-change', 'grouped-build/await-dependencies', 'grouped-build/refresh-before-testing', 'grouped-build/check-numbered-files', 'grouped-build/automated-testing']);
   const looping = walk('harness-development-grouped', { 'grouped-plan/write-execution-plan': { fileUpdated: () => false } });
   assert.deepEqual(looping.slice(-5), ['grouped-plan/write-execution-plan', 'grouped-plan/write-execution-plan', 'grouped-plan/write-execution-plan', 'grouped-plan/blocked', 'harness-development-grouped/blocked']);
   const failing = walk('example-development-grouped', { 'grouped-build/automated-testing': { exitCode: 3 } });
@@ -251,7 +251,7 @@ test('ASS-75: the VM runs from Setup through Review and in Self Healing, and sto
   const beneath = Object.keys(engines).filter(n => n.startsWith('grouped-')).flatMap(n => engines[n].steps.filter(s => s.vm === 'running').map(s => `${n}/${s.id}=${s.vm}`));
   // ASS-365: grouped-merge's agents run in the VM wherever it runs — Build's, or a project Release's where the VM is not otherwise needed.
   // ASS-390: Check First, and Repair Project's own find-where and VM step.
-  assert.deepEqual(beneath.sort(), ['grouped-blocked/add-repository=running', 'grouped-blocked/catch-up-base=running', 'grouped-blocked/check-first=running', 'grouped-blocked/count-attempts=running', 'grouped-blocked/find-where-to-repair-project=running', 'grouped-blocked/find-where=running', 'grouped-blocked/own-branch-or-human=running', 'grouped-blocked/own-branch-or-obstacle=running', 'grouped-blocked/plan-obstacle-fix=running', 'grouped-blocked/rebuild-source=running', 'grouped-blocked/repair-environment=running', 'grouped-blocked/repair-project=running', 'grouped-blocked/repair-vm=running', 'grouped-blocked/troubleshoot=running', 'grouped-blocked/verify-image=running',
+  assert.deepEqual(beneath.sort(), ['grouped-blocked/add-repository=running', 'grouped-blocked/catch-up-base=running', 'grouped-blocked/check-first=running', 'grouped-blocked/count-attempts=running', 'grouped-blocked/find-where-to-repair-project=running', 'grouped-blocked/find-where=running', 'grouped-blocked/own-branch-or-human=running', 'grouped-blocked/own-branch-or-obstacle=running', 'grouped-blocked/plan-obstacle-fix=running', 'grouped-blocked/qa-feedback=running', 'grouped-blocked/rebuild-source=running', 'grouped-blocked/repair-environment=running', 'grouped-blocked/repair-project=running', 'grouped-blocked/repair-vm=running', 'grouped-blocked/troubleshoot=running', 'grouped-blocked/verify-image=running',
     'grouped-merge/address-merge-request-feedback=running', 'grouped-merge/code-review=running', 'grouped-merge/security-review=running', 'grouped-release-example/address-merge-request-feedback=running']);
 });
 
@@ -533,7 +533,7 @@ test('ASS-249 AC4: grouped-build\'s CI Checks step — the ci-checks:verify scri
   assert.equal(nextState(stepOf(build, 'automated-testing'), build, { exitCode: 0 }).to, 'ci-checks');
   assert.equal(nextState(step, build, { exitCode: 0 }).to, 'code-review');
   assert.equal(nextState(step, build, { exitCode: 3 }).to, 'blocked');
-  for (const exitCode of [1, 2, 4, 127]) assert.equal(nextState(step, build, { exitCode }).to, 'generate-solution', String(exitCode));
+  for (const exitCode of [1, 2, 4, 127]) assert.equal(nextState(step, build, { exitCode }).to, 'note-send-back', String(exitCode));   // on to Generate Solution, its heads noted
   const seq = id => stepOf(build, id).sequence;
   assert.ok(seq('automated-testing') < seq('ci-checks') && seq('ci-checks') < seq('code-review'));
   for (const top of Object.keys(CURRENT)) {
@@ -541,7 +541,7 @@ test('ASS-249 AC4: grouped-build\'s CI Checks step — the ci-checks:verify scri
     let runs = 0;
     const released = top.startsWith('example') ? { 'grouped-release-example/team-code-review': MERGED, 'grouped-qa/qa-testing': { ticketSystemStatus: 'Done' } } : {};
     const once = walk(top, { ...released, 'grouped-build/ci-checks': { get exitCode() { return runs++ === 0 ? 1 : 0; } } });
-    assert.deepEqual(after(once, 'grouped-build/automated-testing').slice(0, 8), ['grouped-build/ci-checks', 'grouped-build/generate-solution', 'grouped-build/await-dependencies', 'grouped-build/refresh-before-testing', 'grouped-build/check-numbered-files', 'grouped-build/automated-testing', 'grouped-build/ci-checks', 'grouped-build/code-review'], top);
+    assert.deepEqual(after(once, 'grouped-build/automated-testing').slice(0, 10), ['grouped-build/ci-checks', 'grouped-build/note-send-back', 'grouped-build/generate-solution', 'grouped-build/check-solution-change', 'grouped-build/await-dependencies', 'grouped-build/refresh-before-testing', 'grouped-build/check-numbered-files', 'grouped-build/automated-testing', 'grouped-build/ci-checks', 'grouped-build/code-review'], top);
     assert.equal(tops(once).at(-1), 'done', top);
     const blocked = walk(top, { 'grouped-build/ci-checks': { exitCode: 3 } });
     assert.deepEqual(blocked.slice(-3), ['grouped-build/ci-checks', 'grouped-build/blocked', `${top}/blocked`], top);
@@ -580,12 +580,13 @@ test('ASS-335 AC1/AC2: grouped-build waits at Await Sequential Merge before ever
   const build = engines['grouped-build'], step = stepOf(build, 'await-dependencies');
   assert.deepEqual([step.action, step['run-location'], step['record-script-output']],
     [{ type: 'script', command: AWAIT_DEPENDENCIES, mode: 'timer', 'timer-minutes': 5, 'waiting-exit-code': 2 }, undefined, true]);
-  assert.equal(nextState(stepOf(build, 'generate-solution'), build, { turnComplete: true }).to, 'await-dependencies');
+  assert.equal(nextState(stepOf(build, 'generate-solution'), build, { turnComplete: true }).to, 'check-solution-change');   // the no-op send-back guard, then the gate
+  assert.equal(nextState(stepOf(build, 'check-solution-change'), build, { exitCode: 0, scriptOutput: { changed: true } }).to, 'await-dependencies');
   // Every way into Automated Testing passes the gate: only the refresh moves there, and only the gate moves to the refresh.
   const into = id => build.steps.filter(s => (s['exit-events'] ?? []).some(e => e['move-to-state'] === id)).map(s => s.id);
   // ASS-361: Address Merge Request Feedback, reached only from the gate, comes back to it; so does Merge the Awaited (ASS-365).
   // ASS-385: Check Numbered Files sits between the refresh and the tests. ASS-505: Address MR Feedback comes back by Check the Feedback Round.
-  assert.deepEqual([into('automated-testing'), into('check-numbered-files'), into('refresh-before-testing'), into('await-dependencies')], [['check-numbered-files'], ['refresh-before-testing'], ['await-dependencies'], ['generate-solution', 'check-feedback-round', 'merge-awaited']]);
+  assert.deepEqual([into('automated-testing'), into('check-numbered-files'), into('refresh-before-testing'), into('await-dependencies')], [['check-numbered-files'], ['refresh-before-testing'], ['await-dependencies'], ['check-solution-change', 'check-feedback-round', 'merge-awaited']]);
   // AC1: a dependency in another repository not merged — the tests are not run, and nothing sends the ticket back to Generate Solution.
   assert.equal(nextState(step, build, { exitCode: 2 }, []), null, 'waiting stays');
   assert.equal(nextState(step, build, { exitCode: 1 }, []), null, 'an error matches no exit, so it is tried again where it is');
@@ -596,7 +597,7 @@ test('ASS-335 AC1/AC2: grouped-build waits at Await Sequential Merge before ever
   assert.deepEqual(validateStateEngine(build, ROOT, 'grouped-build', EXAMPLE_ENGINES), []);
   for (const top of Object.keys(CURRENT)) {
     const trail = walk(top, NOT_SET_UP);
-    assert.deepEqual(after(trail, 'grouped-build/generate-solution').slice(0, 4), ['grouped-build/await-dependencies', 'grouped-build/refresh-before-testing', 'grouped-build/check-numbered-files', 'grouped-build/automated-testing'], top);
+    assert.deepEqual(after(trail, 'grouped-build/generate-solution').slice(0, 5), ['grouped-build/check-solution-change', 'grouped-build/await-dependencies', 'grouped-build/refresh-before-testing', 'grouped-build/check-numbered-files', 'grouped-build/automated-testing'], top);
   }
   for (const flat of [...Object.values(CURRENT), 'blocked']) assert.ok(!JSON.stringify(engines[flat]).includes('await-dependencies'), flat);
 });
@@ -634,7 +635,7 @@ test('ASS-361 AC3: Await Sequential Merge\'s exit 4 goes to Build\'s own Address
   // ASS-365: exit 5, after them, to Merge the Awaited — given only where merges-awaited is set (below).
   assert.deepEqual(step['exit-events'].map(e => [e.condition, e['move-to-state']]), [[{ 'exit-code': 0 }, 'refresh-before-testing'], [{ 'exit-code': 3 }, 'generate-solution'], [{ 'exit-code': 4 }, 'address-merge-request-feedback'], [{ 'exit-code': 5 }, 'merge-awaited'], [{ 'exit-code': 6 }, 'blocked-for-human']]);   // ASS-523: 6, operator-needed
   assert.deepEqual([address.name, address.action, address['run-location'], address['max-visits'], address['on-max-visits']],
-    ['Address Merge Request Feedback', { type: 'prompt', prompt: 'check-on-merge-request-build-grouped', 'agent-count': 1, 'run-in-dev-container': true, model: 'claude-opus-5-5' }, 'vm', 3, 'blocked']);
+    ['Address Merge Request Feedback', { type: 'prompt', prompt: 'check-on-merge-request-build-grouped', 'agent-count': 1, 'run-in-dev-container': true, model: 'claude-sonnet-5-5' }, 'vm', 3, 'blocked']);
   // ASS-505: by Check the Feedback Round, which goes back to the gate.
   assert.deepEqual(address['exit-events'], [{ condition: { 'turn-complete': true }, 'move-to-state': 'check-feedback-round' }]);
   // Only the gate sends a run there.
@@ -685,7 +686,7 @@ test('ASS-385 AC3: grouped-build checks numbered files on the host before every 
   assert.deepEqual([step.action, step['run-location'], step['max-visits'], step['on-max-visits'], step['record-script-output']],
     [{ type: 'script', command: './agent.sh merge-request:check-numbered-files {project} {ticket} {variation}', mode: 'timer', 'timer-minutes': 5, 'waiting-exit-code': 2 }, undefined, 3, 'blocked', true]);
   assert.equal(nextState(stepOf(build, 'refresh-before-testing'), build, { exitCode: 0 }).to, 'check-numbered-files');
-  assert.deepEqual([0, 1, 3].map(exitCode => nextState(step, build, { exitCode }).to), ['automated-testing', 'generate-solution', 'blocked']);
+  assert.deepEqual([0, 1, 3].map(exitCode => nextState(step, build, { exitCode }).to), ['automated-testing', 'note-send-back', 'blocked']);
   // ASS-386: waiting (2) and an unexpected failure (4) match no exit: the step stays, polled again.
   assert.deepEqual([2, 4].map(exitCode => nextState(step, build, { exitCode })), [null, null]);
   assert.deepEqual(build.steps.filter(s => (s['exit-events'] ?? []).some(e => e['move-to-state'] === 'automated-testing')).map(s => s.id), ['check-numbered-files']);
@@ -709,5 +710,39 @@ test('ASS-523 AC1: Await Sequential Merge\'s exit 6 (operator-needed) goes to gr
     assert.equal(tops(trail).at(-1), 'blocked-for-human', `${top}: ${tops(trail).join(' ')}`);
     assert.ok(!tops(trail).includes('test'), `${top}: never reaches Test`);
     assert.deepEqual(validateStateEngine(engines[top], ROOT, top, EXAMPLE_ENGINES), [], top);
+  }
+});
+
+// The no-op send-back guard: a failing step's send-back to Generate Solution passes Note the Send-Back
+// (merge-request:solution-heads record: the merge requests' heads), and Generate Solution's finished turn
+// Check the Solution Changed (… compare): no head moved after a send-back (changed false) ends Build at
+// Blocked at once, its failure the feedback, rather than round the loop to a max-visits cap; a change, a
+// first entry, or the script failing goes on to Await Sequential Merge as before.
+test('no-op send-back guard: send-backs pass Note the Send-Back; Check the Solution Changed sends a send-back that changed nothing to Blocked, anything else on to Await Sequential Merge', () => {
+  const build = engines['grouped-build'], note = stepOf(build, 'note-send-back'), check = stepOf(build, 'check-solution-change');
+  const HEADS = mode => `./agent.sh merge-request:solution-heads {project} {ticket} {variation} ${mode} {run}`;
+  assert.deepEqual([note.action, note['max-visits'], note['on-max-visits']], [{ type: 'script', command: HEADS('record') }, 5, 'blocked']);
+  assert.ok(note['max-visits'] >= stepOf(build, 'generate-solution')['max-visits'], 'Generate Solution\'s cap is the one reached');
+  assert.deepEqual([check.action, check['record-script-output']], [{ type: 'script', command: HEADS('compare') }, true]);
+  // Who sends it back: the five steps with a failure on file, each through Note the Send-Back.
+  const into = id => build.steps.filter(s => (s['exit-events'] ?? []).some(e => e['move-to-state'] === id)).map(s => s.id);
+  assert.deepEqual(into('note-send-back'), ['check-numbered-files', 'automated-testing', 'ci-checks', 'code-review', 'security-review']);
+  assert.deepEqual(into('generate-solution').toSorted(), ['await-dependencies', 'generate-automated-tests', 'merge-awaited', 'note-send-back']);
+  assert.deepEqual(into('check-solution-change'), ['generate-solution']);
+  for (const exitCode of [0, 1, 4]) assert.equal(nextState(note, build, { exitCode }, []).to, 'generate-solution', String(exitCode));
+  assert.equal(nextState(stepOf(build, 'generate-solution'), build, { turnComplete: true }, []).to, 'check-solution-change');
+  assert.equal(nextState(check, build, { exitCode: 0, scriptOutput: { changed: false } }, []).to, 'blocked');
+  assert.equal(nextState(check, build, { exitCode: 0, scriptOutput: { changed: true, 'sent-back': false } }, []).to, 'await-dependencies', 'a first entry');
+  assert.equal(nextState(check, build, { exitCode: 0, scriptOutput: { changed: true } }, []).to, 'await-dependencies');
+  assert.equal(nextState(check, build, { exitCode: 1, scriptOutput: { changed: false } }, []).to, 'await-dependencies', 'the script failing is a change');
+  assert.deepEqual(validateStateEngine(build, ROOT, 'grouped-build', EXAMPLE_ENGINES), []);
+  for (const top of Object.keys(CURRENT)) {
+    // A CI check failing, and Generate Solution changing nothing: Build ends at Blocked at once, never round again.
+    const noOp = walk(top, { 'grouped-build/ci-checks': [{ exitCode: 1 }, {}], 'grouped-build/check-solution-change': [{}, { scriptOutput: { changed: false } }] });
+    assert.deepEqual(after(noOp, 'grouped-build/ci-checks').slice(0, 5), ['grouped-build/note-send-back', 'grouped-build/generate-solution', 'grouped-build/check-solution-change', 'grouped-build/blocked', `${top}/blocked`], top);
+    assert.equal(noOp.filter(p => p === 'grouped-build/ci-checks').length, 1, top);
+    // The first entry is never blocked by the guard: its own answer is changed true (merge-request:solution-heads), on as before.
+    const first = walk(top, NOT_SET_UP);
+    assert.deepEqual(after(first, 'grouped-build/generate-solution').slice(0, 2), ['grouped-build/check-solution-change', 'grouped-build/await-dependencies'], top);
   }
 });

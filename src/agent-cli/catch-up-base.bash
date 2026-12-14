@@ -32,7 +32,13 @@
 #   forge refusing the forced push, the base is merged in instead;
 # - opened (it has a key): origin/<base> merged in and pushed plainly —
 #   never a rewrite of a branch a merge request on the forge shows, whose
-#   review and approvals are of its commits.
+#   review and approvals are of its commits. The merge commit's message is
+#   a conventional commit, "chore: merge origin/<base> into <branch>" (cut
+#   to 80 characters after "chore: "), so a GitLab push rule requiring one
+#   lets it be pushed; project.json's "catch-up-merge-message", when set, a
+#   template with {base} and {branch}, is used instead, as it is. A rename
+#   is committed as "chore: renumber <old> to <new> (<KEY>)", its reason in
+#   the body (harness_commit_message, merge-request-title.bash).
 # The rebase or merge is made on a detached HEAD and pushed from there; only
 # once the push has gone through is the local branch moved to it — so a run
 # killed part way leaves the branch as it was, or behind its origin copy
@@ -55,6 +61,7 @@
 #   fetch-failed    origin could not be fetched (twice): nothing changed
 #   skipped         not checked out here (yes), not made yet, no origin/<base>,
 #                   gone from origin, or nothing of its own beyond the base
+source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/merge-request-title.bash"   # harness_commit_message
 CATCH_UP_GIT='set -uo pipefail
 export GIT_TERMINAL_PROMPT=0
 mode="$1"; shift
@@ -97,10 +104,10 @@ onto() {
 }
 # land <branch> <new sha> — the local branch moved to what was pushed, and checked out there.
 land() { git update-ref "refs/heads/$1" "$2" && git checkout -q "$1" > /dev/null 2>&1; }
-# merged_in <branch> <old> <base> — origin/<base> merged into <old> on a detached HEAD; fails (conflict files in $files) when it does not apply.
+# merged_in <branch> <old> <base> <message> — origin/<base> merged into <old> on a detached HEAD; fails (conflict files in $files) when it does not apply.
 merged_in() {
   git checkout -q --detach "$2" > /dev/null 2>&1 || return 1
-  if ! err="$(git "${who[@]+"${who[@]}"}" merge -q --no-verify --no-edit -m "Merge origin/$3 into $1" "origin/$3" 2>&1)"; then
+  if ! err="$(git "${who[@]+"${who[@]}"}" merge -q --no-verify --no-edit -m "$4" "origin/$3" 2>&1)"; then
     files="$(git diff --name-only --diff-filter=U | paste -sd, -)"
     git merge --abort > /dev/null 2>&1; git checkout -q -f "$1" > /dev/null 2>&1; git reset -q --hard "$2"
     return 1
@@ -108,7 +115,7 @@ merged_in() {
 }
 case "$mode" in
   catch-up)
-    b="$1" base="$2" only="$3" opened="${4:-}"
+    b="$1" base="$2" only="$3" opened="${4:-}" template="${5:-}"
     settle "$b"
     fetch || say fetch-failed 0 "could not fetch origin: $(one <<< "$err")"
     [ -n "$base" ] || { ref="$(git symbolic-ref -q --short refs/remotes/origin/HEAD || echo origin/master)"; base="${ref#origin/}"; }
@@ -143,8 +150,11 @@ case "$mode" in
       refused="; the forced push of the rebase was refused ($(one <<< "$err"))"
       git checkout -q -f "$b" > /dev/null 2>&1
     fi
-    # Opened on the forge (or the forced push refused): origin/<base> merged in, never a rewrite.
-    merged_in "$b" "$old" "$base" || say conflict "$behind" "merging origin/$base ($at, $behind commit(s)) into $b does not apply cleanly$refused: $(if [ -n "$files" ]; then echo "conflicts in $files"; else one <<< "$err"; fi)" "$base"
+    # Opened on the forge (or the forced push refused): origin/<base> merged in, never a rewrite. Its message
+    # project.json "catch-up-merge-message" ({base}, {branch} filled in), else a conventional commit (harness_commit_message).
+    if [ -n "$template" ]; then p="{base}"; message="${template//$p/$base}"; p="{branch}"; message="${message//$p/$b}"
+    else s="merge origin/$base into $b"; message="$(harness_commit_message "$s" "$([ ${#s} -le 80 ] || echo "Merge origin/$base into $b.")")"; fi
+    merged_in "$b" "$old" "$base" "$message" || say conflict "$behind" "merging origin/$base ($at, $behind commit(s)) into $b does not apply cleanly$refused: $(if [ -n "$files" ]; then echo "conflicts in $files"; else one <<< "$err"; fi)" "$base"
     new="$(git rev-parse HEAD)"
     err="$(net git push -q --no-verify origin "$new:refs/heads/$b" 2>&1)" || { git checkout -q -f "$b" > /dev/null 2>&1; say push-failed "$behind" "merged origin/$base into $b but could not push it (left as it was)$refused: $(one <<< "$err")" "$base"; }
     land "$b" "$new"
@@ -194,11 +204,13 @@ catch_up_rows() {
 }
 
 catch_up_base() {
-  local command="$1" project="$2" key="$3" variation="$4" machine="$5" only="$6" filter="${7:-}" rows out status behind detail base all='[]' repo branch row_base url mr
+  local command="$1" project="$2" key="$3" variation="$4" machine="$5" only="$6" filter="${7:-}" rows out status behind detail base all='[]' repo branch row_base url mr template
+  template="$(jq -r '.["catch-up-merge-message"] // "" | strings' "$projects/$project/project.json" 2> /dev/null || true)"
   rows="$(catch_up_rows "$command" "$project" "$key" "$variation" "$filter")" || { echo '[]'; return 0; }
   # Fields joined by the unit separator, not a tab: a tab is IFS whitespace, so an empty base would collapse into the next field.
   while IFS=$'\x1f' read -r repo url branch row_base mr; do
-    if out="$(in_project "$command" "$project" "/repos/$repo" "export REWRITE=$(printf '%q' "$REWRITE") CATCH_UP_NET_SECONDS=${CATCH_UP_NET_SECONDS:-300}; set -- catch-up $(printf '%q ' "$branch" "$row_base" "$only" "$mr"); $CATCH_UP_GIT" "$machine" 2> /dev/null)" && [[ -n "$out" ]]; then
+    if out="$(in_project "$command" "$project" "/repos/$repo" "export REWRITE=$(printf '%q' "$REWRITE") CATCH_UP_NET_SECONDS=${CATCH_UP_NET_SECONDS:-300}; $(declare -f harness_commit_message)
+set -- catch-up $(printf '%q ' "$branch" "$row_base" "$only" "$mr" "$template"); $CATCH_UP_GIT" "$machine" 2> /dev/null)" && [[ -n "$out" ]]; then
       IFS=$'\t' read -r status behind detail base <<< "$(tail -n 1 <<< "$out")"
     else status=skipped behind=0 detail="/repos/$repo could not be read in $machine" base="$row_base"; fi
     all="$(jq -c --arg r "$repo" --arg u "$url" --arg b "$branch" --arg base "${base:-$row_base}" --arg s "$status" --arg n "${behind:-0}" --arg d "$detail" \
@@ -209,7 +221,7 @@ catch_up_base() {
 
 renumber_file() {
   local command="$1" project="$2" key="$3" machine="$4" repo="$5" branch="$6" base="$7" from="$8" to="$9" reason="${10}" out status behind detail files
-  local message="$key: renumber ${from##*/} to ${to##*/}, its number taken ($reason)"
+  local message; message="$(harness_commit_message "renumber ${from##*/} to ${to##*/} ($key)" "$key: renumber ${from##*/} to ${to##*/}, its number taken ($reason).")"
   if out="$(in_project "$command" "$project" "/repos/$repo" "export REWRITE=$(printf '%q' "$REWRITE") CATCH_UP_NET_SECONDS=${CATCH_UP_NET_SECONDS:-300}; set -- renumber $(printf '%q ' "$branch" "$base" "$from" "$to" "$message"); $CATCH_UP_GIT" "$machine" 2> /dev/null)" && [[ -n "$out" ]]; then
     IFS=$'\t' read -r status behind detail files <<< "$(tail -n 1 <<< "$out")"
   else status=not-mechanical detail="/repos/$repo could not be read in $machine" files=""; fi

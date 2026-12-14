@@ -437,6 +437,68 @@ feedback, so a block's reason stays shown first — on the Health, the
 Blocked tab and the Operator Needed notification. Notices are cleared with
 the feedback when the variation moves to another state.
 
+## Read-only production queries (production-query)
+
+Agents run where there is no production access, so a fact only production
+data holds (which rows a rule rejects, whether a scheduled job ran, a count
+in a result row) used to become a blocking question for the operator. A
+project can instead let the harness run such a query itself, on the Mac,
+through a read-only query tool the project provides. Add to its
+`data/projects/<project>/project.json` (by hand; control re-reads it every
+tick, and logs an error naming the field when it is wrong):
+
+```json
+"production-query": {
+  "command": ["<executable>", "<subcommand>", "--env", "{env}", "--tuples", "--timeout", "{timeout-seconds}s", "--file", "{sql-file}"],
+  "cwd": "~/path/to/the/tool",
+  "envs": ["prod", "dev"],
+  "timeout-seconds": 60,
+  "max-rows": 500
+}
+```
+
+- `command`: the argv run on the Mac, no shell. `{sql-file}` is a temp file
+  (0600, removed after) holding the statement; without it the statement goes
+  on the command's stdin. `{env}` is the env asked for (also in
+  `HARNESS_DB_ENV`), `{timeout-seconds}` the timeout. The tool keeps its own
+  credentials; the harness never sees, prints or logs them.
+- `cwd` (optional, `~` expanded): where the command runs.
+- `envs` (optional): the envs an agent may ask for with `--env`, the first
+  the default. With more than one, `command` must use `{env}`.
+- `timeout-seconds` (1–600, default 60): the harness kills the command's
+  process group after it (exit 124).
+- `max-rows` (1–10000, default 500): the most output lines an agent is
+  shown. The rest is dropped, and a note on stderr says so.
+
+Agents call `./agent.sh db:query <project> <ticket-key> <variation> <sql-file|-> [--env <env>]`,
+the SQL on stdin with `-`. From a VM, workstation or cloud VM it goes through
+the forwarder, held to the caller's own project, ticket and variation, the
+SQL on stdin. It always runs on the Mac. The harness's own guard
+(`src/agent-cli/db/sql-guard.js`) lets through only a single SELECT,
+WITH … SELECT, EXPLAIN (without ANALYZE), SHOW, TABLE or VALUES. It refuses,
+with exit 3 and a reason, any statement with a write, lock, session or DDL
+keyword (INSERT, UPDATE, DELETE, MERGE, TRUNCATE, ALTER, CREATE, DROP,
+GRANT, REVOKE, COPY, CALL, DO, SET, LOCK, VACUUM, REFRESH, COMMENT, SELECT
+INTO, FOR UPDATE/SHARE…). It also refuses more than one statement, a psql
+backslash command, and any call of a function with side effects
+(pg_terminate_backend, set_config, nextval, advisory locks, `lo_*`,
+`dblink*`, query_to_xml…). Keywords inside literals and quoted identifiers
+don't count. The guard can't see what a project's own function does, so the
+tool should still force a read-only session and a statement timeout. Every
+call, run or refused, is appended to the ticket's
+`work/<KEY>/db-queries-<variation>.md` for the operator to audit: when, the
+env, the outcome (exit, rows, duration, truncation, or why it was refused),
+the statement's SHA-256 and the statement. Its output is never logged.
+Agents can't write that file.
+
+With it set, agents on the project's ticket machines are told so in their
+`{where}`. The questions guidance and Blocked's Troubleshoot and Classify
+prompts gain a paragraph (`{production-query}`) telling them to query such
+facts themselves, bounded (LIMIT, indexed filters, EXISTS, no full scans of
+huge tables), to record each query and its result in the change log, and to
+ask the operator only when the data can't be reached that way or the
+question is a decision. Projects without it see no change.
+
 ## Arm64 builds of images a project publishes for amd64 only
 
 Ticket VMs are arm64 (Lima `vz` on Apple Silicon). An image a project pins

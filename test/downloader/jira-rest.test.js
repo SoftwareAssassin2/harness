@@ -3,7 +3,7 @@
 // fetch that answers canned pages and records what it was asked.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { fetchAnalyticsTickets, fetchBoardSprints, analyticsTicket, checkSignIn, SignInRejected } from '../../src/downloader/jira-rest.js';
+import { fetchAnalyticsTickets, fetchBoardSprints, fetchCommentDates, analyticsTicket, checkSignIn, SignInRejected } from '../../src/downloader/jira-rest.js';
 
 const AUTH = { site: 'https://example.atlassian.net', email: 'ada@example.com', token: 'secret-token' };
 const ada = { accountId: 'acc-ada', displayName: 'Ada Example' };
@@ -164,4 +164,15 @@ test('ASS-475: checkSignIn asks /rest/api/3/myself with basic auth and gives the
 test('ASS-475 AC3: a search Jira answers 200 but marks as a failed login (X-Seraph-LoginReason) throws SignInRejected, never an empty list', async () => {
   const fetchFn = async () => ({ ok: true, status: 200, headers: new Headers({ 'X-Seraph-LoginReason': 'AUTHENTICATED_FAILED' }), json: async () => ({ issues: [], isLast: true }) });
   await assert.rejects(fetchAnalyticsTickets({ ...AUTH, projectKey: 'PROJ' }, fetchFn), err => err instanceof SignInRejected && err.status === 200);
+});
+
+test('fetchCommentDates reads every page of a ticket\'s comments from REST: each id\'s created and updated as ISO times', async () => {
+  const { asked, fetchFn } = fakeFetch(u => (u.searchParams.get('startAt') === '0'
+    ? { comments: [{ id: '501', created: '2026-12-08T15:04:05.000+0000', updated: '2026-12-08T15:04:05.000+0000' }], startAt: 0, maxResults: 1, total: 2 }
+    : { comments: [{ id: 502, created: '2026-12-09T09:00:00.000-0500' }], startAt: 1, maxResults: 1, total: 2 }));
+  const dates = await fetchCommentDates({ ...AUTH, key: 'PROJ-7' }, fetchFn);
+  assert.deepEqual([...dates], [['501', { created: '2026-12-08T15:04:05.000Z', updated: '2026-12-08T15:04:05.000Z' }], ['502', { created: '2026-12-09T14:00:00.000Z', updated: null }]]);
+  assert.deepEqual(asked.map(a => [a.path, a.params.startAt, a.params.maxResults]), [['/rest/api/3/issue/PROJ-7/comment', '0', '100'], ['/rest/api/3/issue/PROJ-7/comment', '1', '100']]);
+  assert.match(asked[0].headers.Authorization, /^Basic /);
+  await assert.rejects(fetchCommentDates({ ...AUTH, key: 'PROJ-7' }, fakeFetch(() => ({ status: 404 })).fetchFn), err => /HTTP 404/.test(err.message) && !/secret-token/.test(err.message));
 });

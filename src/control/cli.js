@@ -90,34 +90,49 @@ export function runScript(ctx, given, vm, extra) {
 // group is killed and it counts as not succeeded, an 'error' line naming the
 // command and `who` (the ticket and variation); one that took over
 // SLOW_CHECK_MS (ctx.slowCheckMs, tests) logs its duration as it exits. A command that cannot start is
-// a no.
+// a no. Its output (stdout and stderr together, the last CHECK_OUTPUT characters) is kept: one that
+// fails or is killed hands onFail, when given, { exit, output } (facts.js records it on the variation,
+// its check-failures, so Blocked's troubleshooter reads why a step's exit kept failing, never only
+// that it did). Read until it exits and its pipes close — at most CHECK_DRAIN_MS after its exit, a
+// process it left running holding them.
 export const SCRIPT_CHECK_TIMEOUT_MS = 10 * 60_000;
 export const SLOW_CHECK_MS = 30_000;
-export function scriptSucceeds(ctx, given, vm, who) {
+export const CHECK_OUTPUT = 4000;
+const CHECK_DRAIN_MS = 1000;
+export function scriptSucceeds(ctx, given, vm, who, onFail) {
   const at = given[0] === './agent.sh' ? undefined : vm, { argv, env, shown } = where(ctx, given, at);
   const command = at ? `${at}: ${show(shown)}` : show(argv);
   ctx.log('script', command);
   return new Promise(resolve => {
     const started = Date.now(), limit = ctx.checkTimeoutMs ?? SCRIPT_CHECK_TIMEOUT_MS;
-    const child = spawn(argv[0], argv.slice(1), { cwd: ctx.root, env, detached: true, stdio: 'ignore' });
+    const child = spawn(argv[0], argv.slice(1), { cwd: ctx.root, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
     if (child.pid != null) ctx.scripts?.add(child);
-    let timedOut = false;
+    let timedOut = false, output = '', settled = false, drain;
+    for (const stream of ['stdout', 'stderr']) child[stream]?.setEncoding('utf8').on('data', text => { if (!settled) output = (output + text).slice(-CHECK_OUTPUT); });
     const timer = setTimeout(() => {
       timedOut = true;
       try { process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ }
       ctx.log('error', `script-succeeds check ${command}${who ? ` (${who})` : ''} still running after ${limit / 1000}s: killed, counted as not succeeded`);
     }, limit);
-    child.once('error', error => {   // it cannot start: no 'close' follows
+    child.once('error', error => {   // it cannot start: no 'exit' follows
       clearTimeout(timer);
       ctx.log('script', `cannot start: ${error.message}`);
+      settled = true;
       resolve(false);
     });
-    child.once('close', code => {
-      clearTimeout(timer);
+    let code;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(drain);
       ctx.scripts?.delete(child);
       const took = Date.now() - started;
       if (took > (ctx.slowCheckMs ?? SLOW_CHECK_MS)) ctx.log('script', `${command}${who ? ` (${who})` : ''}: ${timedOut ? 'killed' : `exited ${code ?? 'by a signal'}`} after ${(took / 1000).toFixed(1)}s`);
-      resolve(!timedOut && code === 0);
-    });
+      const ok = !timedOut && code === 0;
+      if (!ok && onFail) try { onFail({ exit: timedOut ? 'killed' : (code ?? 'signal'), output: output.trim() }); } catch (error) { ctx.log('error', `script-succeeds check ${command}: keeping its failure: ${error.message}`); }
+      resolve(ok);
+    };
+    child.once('exit', exitCode => { clearTimeout(timer); code = exitCode; drain = setTimeout(finish, CHECK_DRAIN_MS); });
+    child.once('close', exitCode => { clearTimeout(timer); code ??= exitCode; finish(); });
   });
 }

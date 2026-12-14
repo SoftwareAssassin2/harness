@@ -257,6 +257,24 @@ export const REARM_AFTER_PUSH = { cause: 'rearm-after-push' };
 // rearmAfterPush(facts) — the check's output flags a re-arm after a push.
 export const rearmAfterPush = facts => facts?.scriptOutput?.rearm === true;
 
+// OPERATOR_NEEDED_EXIT — the exit a script step takes, when none of its own
+// matches, on output that says "operator-needed": true (merge-request:check,
+// merge-request:await-dependencies; ASS-523): to its engine's Blocked for Human.
+// grouped-merge and grouped-build name that exit themselves; an engine written
+// before them (a project's own Release, whose Team Code Review runs
+// merge-request:check) does not, and its timer step polled the operator-needed
+// result for good — needs-attention false, auto-merge true — never Operator
+// Needed. So the harness takes the same route for it: the step's output kept
+// on its run (steps.js), so its ai-feedback becomes the variation's at the move,
+// as with the named exit. Only on exit code 0 (as the named exits ask: a failed
+// script is no operator-needed, whatever it printed), where the engine has a
+// blocked-for-human step, and never out of that step itself; an exit the step
+// names always comes first.
+export const OPERATOR_NEEDED_EXIT = Object.freeze({ condition: { 'script-output': { 'operator-needed': true } }, 'move-to-state': 'blocked-for-human', implied: true });
+// operatorNeededExit(step, engine, facts) — OPERATOR_NEEDED_EXIT when it applies to `step`'s script output, else null.
+export const operatorNeededExit = (step, engine, facts) => (step?.action?.type === 'script' && facts?.exitCode === 0 && facts?.scriptOutput?.['operator-needed'] === true
+  && step.id !== OPERATOR_NEEDED_EXIT['move-to-state'] && stepOf(engine, OPERATOR_NEEDED_EXIT['move-to-state']) ? OPERATOR_NEEDED_EXIT : null);
+
 // withoutNoOpRounds(stateChanges) — the changes with each no-op round taken
 // out (ASS-388): a change with cause no-op-round returns to the step the round
 // started from, so it and every change back to and including the last one out
@@ -298,6 +316,8 @@ export function sinceResolution(engine, stateChanges = [], targetStep) {
 // exit's target, 'max-visits' when that target (or the one it redirects to)
 // has been visited `max-visits` times already and its `on-max-visits` is taken
 // instead, 'unresolved' with `to` null when the exit's target cannot be told.
+// A script step whose output says operator-needed with no exit of its own for it
+// takes OPERATOR_NEEDED_EXIT, to Blocked for Human (ASS-523).
 // Null when no exit matches, so a step without exits (done) rests. Visits
 // count since the last resolution of Blocked for Human (sinceResolution, over
 // the step being counted), and from none on the move that is itself one, itself
@@ -312,7 +332,7 @@ export function sinceResolution(engine, stateChanges = [], targetStep) {
 // (ASS-399: grouped-plan's Awaiting the Plan Answer, whose return to Write
 // Execution Plan the old counts would send to Blocked); the return walk reads it all.
 export function nextState(step, engine, facts, stateChanges = []) {
-  const exit = firstExit(step, facts);
+  const exit = firstExit(step, facts) ?? operatorNeededExit(step, engine, facts);
   if (!exit) return null;
   let to = resolveTarget(exit, step, engine, stateChanges, facts);
   if (to == null) return { to: null, exit, reason: 'unresolved' };
@@ -436,7 +456,7 @@ const readsStatusAlone = c => {
   const [key, value] = Object.entries(c ?? {})[0] ?? [];
   return key === 'ticket-system-status' || (key === 'not' && readsStatusAlone(value)) || (key === 'all' && Array.isArray(value) && value.length > 0 && value.every(readsStatusAlone));
 };
-const statusExit = (condition, status) => readsStatusAlone(condition) && evaluateCondition(condition, { ticketSystemStatus: status });
+export const statusExit = (condition, status) => readsStatusAlone(condition) && evaluateCondition(condition, { ticketSystemStatus: status });
 
 // waitsOnTicketSystem(step) — a `none` step past planning, not done, whose
 // every exit reads the ticket system's status alone (readsStatusAlone): it
@@ -446,15 +466,28 @@ const statusExit = (condition, status) => readsStatusAlone(condition) && evaluat
 export const waitsOnTicketSystem = step => step?.action?.type === 'none' && step['is-planning-stage'] !== true && step['is-done'] !== true
   && (step['exit-events'] ?? []).length > 0 && step['exit-events'].every(e => readsStatusAlone(e.condition));
 
+// qaPassedStatuses(step) — the ticket-system statuses an is-qa step reads as QA passed, awaiting acceptance
+// before Done (its qa-passed-statuses; In Acceptance when it lists none): grouped-qa's QA Testing waits on
+// them as on In Testing (no agent, no seat), Confirm QA's Status sends the ticket back to wait on one
+// (ticket:refresh-ticket-system-status --or), ticket:qa-feedback never reads one as QA sending the ticket
+// back, and sprint.bash sync_paired_status never moves the ticket system out of one on a move into or out of
+// a QA step. [] for a step that is not is-qa.
+export const QA_PASSED_STATUSES = Object.freeze(['In Acceptance']);
+export const qaPassedStatuses = step => (step?.['is-qa'] !== true ? []
+  : Array.isArray(step['qa-passed-statuses']) ? step['qa-passed-statuses'] : [...QA_PASSED_STATUSES]);
+
 // answersGap(engine, variation, status, engines) — the ticket system's
 // `status`, not its step's pairing, is the variation's own sub-engine run's
 // to answer (ASS-224): beneath the top level (statusIn) it is at a step with
 // an exit on that status (statusExit: a project Release's Team Code Review on In Testing
 // or In Progress, grouped-qa's QA Testing on On Hold), or at a done step, its parent step about to move by its
-// own exits. Then there is no gap to resolve: runSteps moves it, detectGaps
-// leaves it be.
+// own exits, or at a step marked is-qa (grouped-qa's Confirm QA's Status,
+// which reads the status from the ticket system itself: any status there is
+// QA's to have set, or the copy's to correct; and QA Testing waiting on a
+// status QA passed the ticket with, qaPassedStatuses: In Acceptance). Then there is no gap to
+// resolve: runSteps moves it, detectGaps leaves it be.
 export const answersGap = (engine, variation, status, engines) => statusIn(engine, variation, engines).chain.slice(1)
-  .some(({ step }) => step?.['is-done'] === true || (step?.['exit-events'] ?? []).some(e => statusExit(e.condition, status)));
+  .some(({ step }) => step?.['is-done'] === true || step?.['is-qa'] === true || (step?.['exit-events'] ?? []).some(e => statusExit(e.condition, status)));
 
 // pairedByAnother(engine, ticket, variation, status) — ASS-499: the ticket
 // system's `status` is another live variation's: the ticket is built more than

@@ -7,7 +7,7 @@
 #   assignment_of <command> <agent-name>                      # the record, as JSON; fails when there is none
 #   template <command> <record-json> <key> <fallback-folder>  # the template the record's engine names by <key>
 #   fill <text> <placeholder> <value>                         # <text> with every {<placeholder>} replaced, literally
-#   fill_ticket <text> <record-json>                          # {code-scope}, {merge-request-title}, {numbered-files}, {acceptance-criteria-rule}, {ticket}, {project}, {variation}, {ticket-folder}, {project-folder}, {harness-folder}, {project-code-folder}, {agent-sh} from the record
+#   fill_ticket <text> <record-json>                          # {code-scope}, {merge-request-title}, {numbered-files}, {acceptance-criteria-rule}, {production-query}, {ticket}, {project}, {variation}, {ticket-folder}, {project-folder}, {harness-folder}, {project-code-folder}, {agent-sh} from the record
 #   fill_commands <text> <agent-name>                         # {status-update-command} and {approve-command} for the agent
 #   approve_command <agent-name>                              # the command the agent approves with
 #   persona_of <prompt-folder>                                # the persona prompts/<folder>/prompt.json names; nothing when none
@@ -81,6 +81,9 @@ template() {
   cat "$prompts_dir/$folder/prompt.txt"
 }
 
+# Literally: bash 5.2+'s patsub_replacement would put the placeholder itself
+# in for each & of the value (a failure's "a && b", a command's "2>&1").
+shopt -u patsub_replacement 2> /dev/null || true
 fill() { local text="$1"; printf '%s' "${text//"{$2}"/$3}"; }
 
 # run_root <run-id> — the run its parents lead up to (itself when it has none), by id.
@@ -189,6 +192,17 @@ fill_ticket() {
     rule="$(jq -r '.["acceptance-criteria-rule"] // "" | strings' "$prompt_projects_dir/$project/project.json" 2>/dev/null || true)"
     [[ -n "$rule" ]] || text="${text//"{acceptance-criteria-rule}"$'\n\n'/}"
     text="$(fill "$text" acceptance-criteria-rule "$rule")"
+  fi
+  # The project's production-query (db:query, production-query.js): how to get a fact only production data holds
+  # without asking the operator, a paragraph of its own, for a ticket's agent; unset (or no ticket), the paragraph is
+  # left out with its blank line, so other projects' prompts are unchanged.
+  if [[ "$text" == *"{production-query}"* ]]; then
+    rule=""
+    if [[ -n "$ticket" && "$project" =~ ^[A-Za-z0-9_-]+$ ]] && jq -e 'has("production-query")' "$prompt_projects_dir/$project/project.json" >/dev/null 2>&1; then
+      rule="$(node "$here_prompt/db/guidance.js" "$prompt_projects_dir/$project/project.json" 2>/dev/null || true)"
+    fi
+    [[ -n "$rule" ]] || text="${text//"{production-query}"$'\n\n'/}"
+    text="$(fill "$text" production-query "$rule")"
   fi
   text="$(fill "$text" ticket "$ticket")"
   text="$(fill "$text" project "$project")"

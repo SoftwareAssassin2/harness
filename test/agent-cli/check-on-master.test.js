@@ -135,6 +135,60 @@ test('ASS-492 AC4: nothing named — the not-proven feedback prints no blank pla
   assert.deepEqual(forgeCalls(f), []);
 });
 
+test('an own-branch cause (Classify\'s own-branch: true) is never a master bug — not checked (exit 5), no forge asked, its feedback for the operator saying the own-branch fix could not show it; own-branch false, or no run, master asked as before', async () => {
+  const f = project();
+  const RUN = '99999999-9999-4999-8999-999999999999', OTHER = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const found = { summary: 'the MR\'s pgTAP job fails on its own test script change', 'root-cause': 'the ticket\'s own edit to e2e/concurrency/run.sh', reasoning: 'project, own-branch true: its own edit',
+    'own-branch': true, 'failing-repository': GITLAB, 'failing-job': 'db-pgtap', 'failing-file': 'e2e/concurrency/run.sh' };
+  f.edit(['assignments.json'], a => { a['transient-state-engines'] = [...(a['transient-state-engines'] ?? []),
+    { id: RUN, project: 'p', 'state-engine': 'grouped-blocked', state: 'check-on-master', 'is-done': false, 'structured-output': found },
+    { id: OTHER, project: 'p', 'state-engine': 'grouped-blocked', state: 'check-on-master', 'is-done': false, 'structured-output': { ...found, 'own-branch': false } }]; });
+  const r = await f.check('p', GITLAB, 'db-pgtap', RUN);
+  assert.equal(r.code, 5, r.stderr);
+  assert.equal(r.out['on-master'], 'not-checked');
+  assert.match(r.out['master-evidence'], /own branch: a failure its own change causes is not expected on master/);
+  assert.equal(r.out['ai-feedback-short'], 'Own-branch failure not shown: no project bug raised');
+  assert.match(r.out['ai-feedback-long'], /^Blocked put the failure in this ticket's own branch, so the latest master was not checked and no project bug was raised, but the own-branch fix could not show e2e\/concurrency\/run\.sh to be one this ticket's branch or merge requests in https:\/\/gitlab\.com\/example\/identity add or change\.$/m);
+  assert.match(r.out['ai-feedback-long'], /^Classify: project, own-branch true: its own edit$/m);
+  assert.doesNotMatch(r.out['ai-feedback-long'], /Not proven on master|last 20/);
+  assert.match(r.stderr, /not checked: Classify put the cause in the ticket's own branch, never a master bug/);
+  assert.deepEqual(forgeCalls(f), [], 'master not asked');
+  // own-branch false, or no run: master asked as before.
+  pipelines(f, [PIPELINE(12)]);
+  jobs(f, 12, [JOB('db-pgtap', 'failed')]);
+  for (const extra of [[OTHER], []]) assert.equal((await f.check('p', GITLAB, 'db-pgtap', ...extra)).code, 0, `${extra}`);
+});
+
+test('the GitLab project asked is the configured repository\'s full path, never the group Troubleshoot guessed: a named repository is mapped to project.json\'s url (same url, else its last segment), its namespace URL-encoded, nested subgroups too', async () => {
+  const f = project();
+  const INGEST = 'https://gitlab.com/example-group/example-ingest', NESTED = 'https://gitlab.com/example-group/platform/data/example-loader';
+  f.edit(['projects', 'p', 'project.json'], p => { p.repositories = [{ url: `${INGEST}.git` }, { url: NESTED, 'work-space': { branch: 'main' } }]; });
+  const route = (path, ref) => {
+    f.forge.route('glab', new RegExp(`^api projects/${path}/pipelines\\?ref=${ref}&scope=finished&per_page=20 --hostname gitlab\\.com$`), { out: [{ id: 5, sha: 'sha5', web_url: 'p5' }] });
+    f.forge.route('glab', new RegExp(`^api projects/${path}/pipelines/5/jobs\\?per_page=100 --hostname gitlab\\.com$`), { out: [JOB('test', 'failed')] });
+  };
+  route('example-group%2Fexample-ingest', 'master');
+  route('example-group%2Fplatform%2Fdata%2Fexample-loader', 'main');
+  // The production case: the group dropped to the repository name's prefix (glab: 404 Project Not Found).
+  for (const named of ['https://gitlab.com/example/example-ingest', `${INGEST}.git/`, 'git@gitlab.com:example-group/example-ingest.git', 'example-ingest', 'HTTPS://GitLab.com/Example-Group/Example-Ingest']) {
+    const r = await f.check('p', named, 'test');
+    assert.equal(r.code, 0, `${named}: ${r.stderr}`);
+    assert.match(r.out['master-evidence'], /^https:\/\/gitlab\.com\/example-group\/example-ingest master: job test failed/, named);
+  }
+  for (const named of [NESTED, 'https://gitlab.com/example/example-loader', 'https://gitlab.com/example-group/example-loader']) {
+    const r = await f.check('p', named, 'test');
+    assert.equal(r.code, 0, `${named}: ${r.stderr}`);
+    assert.match(r.out['master-evidence'], /^https:\/\/gitlab\.com\/example-group\/platform\/data\/example-loader main: job test failed/, named);
+  }
+  const asked = forgeCalls(f).map(c => c.split('/pipelines')[0]);
+  assert.deepEqual([...new Set(asked)], ['api projects/example-group%2Fexample-ingest', 'api projects/example-group%2Fplatform%2Fdata%2Fexample-loader']);
+  // A repository project.json does not list is asked as named.
+  f.forge.route('glab', /pipelines\?/, { out: '404 Project Not Found', exit: 1 });
+  const r = await f.check('p', 'https://gitlab.com/other-group/other', 'test');
+  assert.equal(r.code, 4);
+  assert.match(f.forge.log('glab').at(-1), /^api projects\/other-group%2Fother\/pipelines/);
+});
+
 test('on the harness project a project issue is the harness\'s own backlog: nothing checked (exit 2), no forge asked', async () => {
   const f = project();
   f.edit(['harness.json'], h => { h['harness-project'] = 'p'; });

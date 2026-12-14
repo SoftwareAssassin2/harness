@@ -95,3 +95,18 @@ test('ASS-493 AC4: a check is limited to SCRIPT_CHECK_TIMEOUT_MS (10 min), kille
   assert.ok(lines.includes('error script-succeeds check sh -c "sleep 30" (ABC-3 A) still running after 0.2s: killed, counted as not succeeded'), lines.join('\n'));
   assert.match(lines.at(-1), /^script sh -c "sleep 30" \(ABC-3 A\): killed after 0\.\ds$/);
 });
+
+// A failing check hands its output to onFail (facts.js keeps it on the variation for Blocked); a passing one never calls it.
+// A process it leaves running holding its pipes does not hold its answer past a short drain.
+test('scriptSucceeds hands a failing check\'s exit and last output to onFail; none for a pass; a child left holding its pipes does not hold the answer', async () => {
+  const f = fixture();
+  const { ctx } = context(f);
+  const failures = [];
+  assert.equal(await scriptSucceeds(ctx, ['sh', '-c', 'echo listing; echo "undefined: NewThing" >&2; exit 2'], undefined, 'DEMO-1 A', r => failures.push(r)), false);
+  assert.equal(await scriptSucceeds(ctx, ['true'], undefined, 'DEMO-1 A', r => failures.push(r)), true);
+  assert.deepEqual(failures, [{ exit: 2, output: 'listing\nundefined: NewThing' }]);
+  const started = Date.now();
+  assert.equal(await scriptSucceeds(ctx, ['sh', '-c', '(sleep 20 &) ; echo gone; exit 1'], undefined, 'DEMO-1 A', r => failures.push(r)), false);
+  assert.ok(Date.now() - started < 10_000, 'answered without waiting for the process it left');
+  assert.deepEqual(failures.at(-1), { exit: 1, output: 'gone' });
+});

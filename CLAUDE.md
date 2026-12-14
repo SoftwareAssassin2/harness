@@ -25,7 +25,9 @@ Change the harness's state only through its CLIs, never by editing a JSON file i
 - `./agent.sh --help`: everything control and agents do (tickets, questions, VMs, memory, restarts…).
 - `./off-board.sh --help`: off-board tickets (create, list, get, edit).
 
-The only exceptions are the settings no CLI covers, such as `dev-environments` / `cloud-vms` in a `project.json`. Edit those only with the operator's go-ahead, and only by hand.
+The only exceptions are the settings no CLI covers, such as `dev-environments` / `cloud-vms` or `production-query` in a `project.json`. Edit those only with the operator's go-ahead, and only by hand.
+
+`production-query` lets agents run read-only production queries themselves, on the Mac, through a tool the project provides. They use `./agent.sh db:query <project> <KEY> <var> <sql-file|-> [--env <env>]`, and the harness refuses anything but a single read statement. Every query is logged to `work/<KEY>/db-queries-<var>.md`. See the README, "Read-only production queries". When an agent asks the operator for a production fact on a project that has `production-query`, the agent should have queried it itself.
 
 ## Restarting the harness
 

@@ -5,7 +5,7 @@
 // harness.json's (HARNESS_FILE, or the file given), else ~/.lima. Sourcing vm.bash or golden.bash exports LIMA_HOME so resolved.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, existsSync, realpathSync } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
@@ -56,4 +56,19 @@ test('vm.bash and golden.bash export LIMA_HOME so resolved, for every limactl th
     assert.equal(await ask(helper, 'bash -c \'echo "$LIMA_HOME"\'', { ...base(), HARNESS_FILE: harness({}) }), '/home/me/.lima\n', helper);
     assert.equal(await ask(helper, 'bash -c \'echo "$LIMA_HOME"\'', { ...base(), LIMA_HOME: '/env', HARNESS_FILE: file }), '/env\n', helper);
   }
+});
+
+// Sourced from zsh (an operator's own shell), there is no BASH_SOURCE: the file finds itself by $0, so the
+// repository's data folder is read wherever the shell stands, not ./../../data (which read a configured lima-home as ~/.lima).
+test('lima-home.bash sourced from zsh, from another folder, reads the repository\'s data folder', { skip: !existsSync('/bin/zsh') && 'no zsh' }, async () => {
+  const env = base(); delete env.HARNESS_FILE;
+  const { stdout } = await run('zsh', ['-c', `source "${join(CLI, 'lima-home.bash')}" && print -r -- "$lima_home_file"`], { env, cwd: tmpdir() });
+  assert.equal(realpathSync(stdout.trim()), realpathSync(join(CLI, '..', '..', 'data', 'harness.json')));
+  const local = harness({ 'lima-home': '/local' }, 'harness.local.json');
+  assert.equal((await run('zsh', ['-c', `source "${join(CLI, 'lima-home.bash')}" && lima_home`], { env: { ...env, HARNESS_LOCAL_FILE: local }, cwd: tmpdir() })).stdout, '/local\n');
+});
+
+test('lima_home: a lima-home written with a leading ~ is under HOME', async () => {
+  assert.equal(await ask('lima-home.bash', 'lima_home', { ...base(), HARNESS_FILE: harness({ 'lima-home': '~/vms' }) }), '/home/me/vms\n');
+  assert.equal(await ask('lima-home.bash', 'lima_home', { ...base(), HARNESS_FILE: harness({}), HARNESS_LOCAL_FILE: harness({ 'lima-home': '~' }, 'harness.local.json') }), '/home/me\n');
 });

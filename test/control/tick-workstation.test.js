@@ -160,7 +160,7 @@ test('AC1, AC2, AC3, AC8: each step claims the workstation, its repositories on 
     assert.equal(c.variation().workstation, undefined);
     assert.equal(remote(s.origins.harness, 'refs/heads/change/ABC-3-1~1'), sha, 'pushed to its branch');
     assert.equal(git(s.origins.harness, 'show', 'change/ABC-3-1:test.txt'), 'a test', 'the test it left, committed there');
-    assert.match(git(s.origins.harness, 'log', '-1', '--format=%s', 'change/ABC-3-1'), /^ABC-3 A Generate Solution: what the step left uncommitted, committed by the harness/);
+    assert.match(git(s.origins.harness, 'log', '-1', '--format=%s', 'change/ABC-3-1'), /^chore: commit what Generate Solution left uncommitted \(ABC-3 A\)$/);
     const released = c.lines.findIndex(l => /^workstation p ada-dev: released by ABC-3 A: pushed harness change\/ABC-3-1 \(2\); its repositories back on master$/.test(l));
     assert.ok(c.lines.some(l => /^workstation warning: ABC-3 A: its step completed but left harness uncommitted on change\/ABC-3-1; committed and pushed by the harness \(test\.txt\)$/.test(l)), log());
     const again = c.lines.findIndex(l => /^workstation p ada-dev: claimed for ABC-3 A ci-checks/.test(l));

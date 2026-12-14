@@ -13,17 +13,17 @@ rollback.
 | Backlog, Committed | (plain steps) | |
 | Setup | `grouped-setup` | Check Setup Complete, Create VM, Mark Setup Complete |
 | Plan | `grouped-plan` | Extract Acceptance Criteria, Root Cause Analysis, Review Root Cause Analysis, Write Execution Plan, Write Test Plan, Enrich Automated Test Data, Review Plan |
-| Build | `grouped-build` | Refresh the Reference Repositories, Generate Automated Tests, Generate Solution, Address Merge Request Feedback (only from Await Sequential Merge), Check the Feedback Round, Merge the Awaited (`grouped-merge`; only from Await Sequential Merge, only with `merges-awaited`), Await Sequential Merge, Refresh the Reference Repositories Before Testing, Automated Testing, CI Checks, Code Review, Security Review |
+| Build | `grouped-build` | Refresh the Reference Repositories, Generate Automated Tests, Note the Send-Back (only from a failing check or review), Generate Solution, Check the Solution Changed, Address Merge Request Feedback (only from Await Sequential Merge), Check the Feedback Round, Merge the Awaited (`grouped-merge`; only from Await Sequential Merge, only with `merges-awaited`), Await Sequential Merge, Refresh the Reference Repositories Before Testing, Automated Testing, CI Checks, Code Review, Security Review |
 | Test | `grouped-test` | Local Testing (`grouped-local-testing`), Steps to Test (`grouped-steps-to-test`) |
 | Document | `grouped-document` | Update Documentation, Update Merge Request Details, Check Merge Request Details, Add Screenshots to Merge Request |
 | Review | `grouped-review` | Explain the Change, Risk Assessment, AI Token Expense Check, Payment Gate, Variation Selection |
 | Release (harness) | `grouped-release-harness` | Merge Pull Request, Update the Harness, Request a Restart, Await the Restart |
 | Release (a project's own) | its own release engine | e.g. Take out of Draft Mode, Team Code Review, Address Merge Request Feedback, Ensure Auto-Merge |
-| QA (a project's own) | `grouped-qa` | QA Testing |
+| QA (a project's own) | `grouped-qa` | QA Testing, Confirm QA's Status |
 | Done | (plain step) | |
 
-`grouped-qa`'s QA Testing step, and a project's own top-level QA step, set
-`"is-qa": true` (ASS-401; any step may, true or false). The sprint grid draws
+`grouped-qa`'s QA Testing and Confirm QA's Status steps, and a project's own
+top-level QA step, set `"is-qa": true` (ASS-401; any step may, true or false). The sprint grid draws
 a solid purple line, "in progress ↓ · ↑ in QA", under the last row whose
 variation's status chain is, at any level, at such a step, when other rows
 follow; the green Done line over QA rows reads "in QA ↓ · ↑ done". Nothing
@@ -140,6 +140,29 @@ src/agent-cli/merge-requests.bash) always, plus project.json's
 simple patterns (`*` any run of characters, `?` one) matched whole in any
 case. A value that is not a list of non-empty strings fails
 `merge-request:view` and the checks that read review comments, naming it.
+
+Generate Solution is told why it was sent back, and a send-back that changes
+nothing ends Build at Blocked at once. Check Numbered Files, Automated
+Testing, CI Checks, Code Review and Security Review send it back through Note
+the Send-Back (`merge-request:solution-heads … record {run}`), which records
+the ticket's merge requests' heads in `solution-heads-<variation>.json`,
+with a hash of each work file a send-back may be fixed in without a push:
+the recorded tests (`automated-tests-<variation>.json`, whose run commands
+and path filters `automated-tests:record` rewrites) and
+`steps-to-test-<variation>.md`. Control then fills the prompt's `{sent-back}` (`src/control/sent-back.js`):
+the step that sent it back and the failure itself, read from that step's
+work file — the ✗ checks and their failing lines from
+`ci-checks-results-<variation>.md` or `automated-test-results-<variation>.md`,
+the files to renumber from `numbered-files-check-<variation>.md`, or the
+review's findings (`is-approved: false`) — at most 4 KB. On a first entry it
+is empty. After the turn, Check the Solution Changed (`… compare {run}`) sends
+a send-back whose heads did not move (none pushed, none created) and whose
+recorded tests and steps to test are as they were to Blocked (the change log
+alone is no change),
+the failure as the variation's feedback and in `change-log-<variation>.md`,
+rather than round the loop to a max-visits cap. A first entry, no usable
+record, or a forge read that fails goes on to Await Sequential Merge as
+before.
 
 Every dependency waited on is the variation's own merge request, and before
 ASS-361 nothing in Build acted on its review: Release's Address Merge Request
@@ -409,11 +432,17 @@ skipped. A failed install fails the command (exit 1), naming the repository.
 
 Generate Automated Tests (grouped/v2 Build, `generate-automated-tests-grouped`)
 records an entry only once its `run` command, not just its `list`, runs in
-the VM (ASS-337). A CI-only test — one whose `run` cannot execute in the VM:
-a missing toolchain, an outside credential, an image not on the mirror — is
-written on the branch for CI but left out of `automated-tests-<variation>.json`,
-so Automated Testing does not block on it. The flat `generate-automated-tests`
-prompt is unchanged.
+the VM (ASS-337). A CI-only test — one whose `run` cannot execute in the VM
+even the repository's own way: an outside credential, an image not on the
+mirror — is written on the branch for CI but left out of
+`automated-tests-<variation>.json`, so Automated Testing does not block on it,
+and the change log names what was run and how it failed. A server binary
+missing from the VM (Postgres, pg_prove) is no such reason: database and
+integration suites run there through the repository's Docker Compose target.
+Every agent in a VM, workstation or cloud VM is told the same in its
+`{where}` (`dispatch.js` `WHOLE_SUITE`): the machine runs the whole software
+suite, and the agent runs every suite the ticket needs and none it doesn't.
+The flat `generate-automated-tests` prompt is unchanged.
 
 Both it and the flat `generate-automated-tests` never end their turn while a
 command they started is still running (ASS-461, test-grouped's ASS-304 rule
@@ -446,6 +475,22 @@ where it was (on failure too); it fails, switching nothing, on an id not in
 the merge-request plan, a branch no repository has, or changes not committed.
 Entries without it run as before. `automated-tests:verify-success` does not
 read the field yet: its `run` commands still all run in one checkout.
+
+Test-first `list` commands never compile the code under test. Generate
+Automated Tests runs before Generate Solution, so a `list` that builds the
+package (Go's `go test -list`, tsc, javac) fails on every name the solution
+has yet to write, `verify-exist-and-runnable` fails every round, and the step
+loops into Blocked. The prompt tells the agent to list the test names without
+compiling (Go: a `grep` of `func Test…` in the test file), and to keep a test
+whose `run` fails only to compile on those names: that is the test failing as
+it should, and Automated Testing runs it once the solution exists. The check
+itself is unchanged in what passes. A list failure whose output is a
+compiler's missing-symbol error (`undefined: X`, `cannot find symbol`,
+`TS2304`…) is said as such, with what to record instead. Every failure of the
+check is kept in `automated-tests-check-<variation>.md` in the ticket's
+folder (the harness's own file; a pass removes it), which the step's next
+agent reads and fixes, and Blocked's troubleshooter finds with the step's
+other files: the check runs in control, whose output no agent saw before.
 
 CI Checks (ASS-249; grouped Build only — v2-build and the flat engines have
 none — `ci-checks:verify`, in the VM, max-visits 3) runs, between Automated
@@ -747,6 +792,19 @@ with check-on-master's feedback after no evidence. A failure on the latest
 master still raises the project bug, and an environment or harness issue
 never reaches the check.
 
+An own-branch cause is never a master bug. When Classify said `own-branch:
+true` and named a failing check, project:check-on-master asks no forge: it
+prints `on-master: not-checked` and exits 5, and the run goes straight to
+`own-branch-or-human` — a failure the ticket's own change causes is not
+expected on master, so a master pipeline that never ran the job must not hand
+it to the operator as "not proven". Its "Own-branch failure not shown"
+feedback reaches the operator only when `ticket:own-branch-fix` cannot show
+the failing file to be the ticket's. That check reads, besides the branch
+the VM's checkout is on (a step may leave it on master), each branch of the
+variation's merge requests in that repository still to merge, local and
+origin's (fetched first), from its merge base with its own base; and, when
+the VM shows none of them, the open merge request's diff on its forge.
+
 A merged merge request is still the ticket's own code (ASS-423). Once the
 ticket's merge requests merge — QA puts a released ticket On Hold, say — the
 VM's checkout shows nothing of them, so when the failing file is not the
@@ -823,7 +881,14 @@ running; never ticketed, no master check):
   the base merged in instead when the forced push is refused. Opened (it has
   a key): `origin/<base>` merged in and pushed plainly — a branch a merge
   request on the forge shows, reviewed and maybe approved, is never
-  rewritten. A merge request with a key whose branch is gone from origin
+  rewritten. The merge commit is a conventional commit, `chore: merge
+  origin/<base> into <branch>` (cut to 80 characters after `chore: `), so a
+  GitLab push rule requiring one lets it be pushed; project.json's
+  `"catch-up-merge-message"`, a template with `{base}` and `{branch}` (e.g.
+  `"build(deps): merge {base} into {branch}"`), replaces it, used as it is.
+  Every commit the harness itself makes on a ticket's branch is a `chore:`
+  one so (`harness_commit_message`, `merge-request-title.bash`): this, a
+  rename, a step's leftovers, a merge request's first commit. A merge request with a key whose branch is gone from origin
   (merged, its branch deleted), or a branch with no commit of its own beyond
   the base, is skipped: never pushed again (ASS-423). The rebase or merge is
   made on a detached HEAD and pushed from there, the local branch moved only
@@ -837,8 +902,8 @@ running; never ticketed, no master check):
   it in a file the branch adds or changes rewritten — its path, or its name
   standing alone, never inside a longer name nor the same name under another
   folder — only those files staged (never an untracked file in the
-  checkout), committed (`<KEY>: renumber <old> to <new>, its number taken
-  (<reason>)`) and pushed (never forced), and an entry of
+  checkout), committed (`chore: renumber <old> to <new> (<KEY>)`, its body
+  `<KEY>: renumber <old> to <new>, its number taken (<reason>).`) and pushed (never forced), and an entry of
   `automated-tests-<variation>.json` naming it recorded again with the new
   name by the same rule (`automated-tests:record`); the check is run again,
   and what still collides is not mechanical;
@@ -867,6 +932,102 @@ Human, its feedback saying the base was brought in (or a file renamed) that
 often. The kept block reads "its branch brought up to date with its base
 (…)", "its numbered file renamed, its number taken (…)" or "its base could
 not be brought in mechanically (…)" (facts.js blockHistory).
+
+Blocked reads QA's feedback first. QA Testing (grouped-qa's `qa-testing`,
+marked `is-qa`) sends the ticket to Blocked when QA moves it off In Testing,
+and Blocked's own paired status (On Hold) then replaces QA's. Before, the run
+read only that status ("Jira status set upstream, nothing to fix"), never
+QA's comment, and asked the operator to move the ticket back. Now Read QA's
+Feedback (`qa-feedback`, `ticket:qa-feedback`, on the host), right after
+counting the attempts:
+- It reads QA's status as the ticket moved into Blocked: the change into
+  Blocked keeps it as `ticket-system-status-was` (sprint.bash
+  `sync_paired_status` keeps the status any paired status replaces). It also
+  reads QA's comments since the ticket entered QA, fetched again from Jira
+  first (the downloader syncs comments only every so often), into
+  `work/<KEY>/jira-comments.json`.
+- QA's latest comment reporting a failure (failed acceptance criteria or
+  tests, an expectation not met, a bug) and not a wait on something outside
+  the code (exit 0): QA's status and comments go into the plan's
+  `## Own-branch fix` section and the change log, and the run is done with
+  Generate Solution's group as its `resume-at` (`own-branch-fix: true`,
+  `own-branch-source: qa`). Control resumes the ticket at Build, its visit
+  counts restarted, and the ticket system follows Build's paired status. It
+  counts as a fix attempt, so a ticket QA fails three times reaches the
+  operator.
+  A QA status of In Testing (the QA step's visits ran out) with such a
+  comment goes back to Build too: a QA block whose comment reports failures
+  is never handed back to QA Testing.
+- No comment, or one that waits on an account, access, another ticket or a
+  person, or reports no failure (exit 4): Blocked for Human, its feedback
+  QA's status and comment. Also exit 4 (`qa-set-failed`) when the harness's
+  own move to In Testing was refused since the ticket entered QA
+  (`ticket-system-status-failed`, below): QA never had the ticket.
+- Any other block, or a QA status of Done, or In Testing with no failure
+  reported (exit 3): Check First, as before. Blocked's `{problem}` names QA's
+  status and comment whenever the run has them.
+
+QA Testing confirms the status before it blocks. The sprint's
+`ticket-system-status` is a copy, and it has said a status QA never set:
+- `acli jira workitem transition` exits 0 on a transition it could not make
+  (it prints "✗ Failure"; with `--json`, `successCount: 0`), so the harness's
+  move to In Testing was taken as made, the downloader then synced the
+  status Jira really had, and QA Testing read it as QA's. Now
+  `ticket:set-ticket-system-status` reads the JSON, tries once more, and
+  reads the issue's status live (`jira_status`) before calling it failed;
+  refused, it puts the sprint's status and stamp back as they were and keeps
+  `ticket-system-status-failed { status, at, error }` (cleared by a later
+  set of that status that takes), and exits 2. A move whose paired status is
+  refused still stands: `sync_paired_status` says "ticket system status →
+  <status> failed: <why>", which control logs.
+- A downloader list read while the harness's transition ran (most of a
+  minute, at times) held the old status, and its `fetched-at` was after the
+  `ticket-system-status-at` stamped before the transition, so `ticket:sync`
+  took the old status back. The stamp is now taken again once the
+  transition has landed.
+- And before QA Testing's exit is read as QA's, Confirm QA's Status
+  (`confirm-qa-status`, `ticket:refresh-ticket-system-status … {variation}
+  In Testing`, on the host, `is-qa`) reads the status live from Jira and
+  corrects the copy. Still In Testing (exit 3): back to QA Testing to wait,
+  cause `no-op-round`, so no visit is spent. Done: done. Not In Testing, and
+  the harness's own move to In Testing refused since the variation entered
+  QA: that move is tried again, taken (exit 3) or refused (exit 5, to
+  blocked, which Read QA's Feedback hands to the operator). Otherwise, or the
+  status unreadable: blocked, QA's move. A variation at an `is-qa` step
+  beneath its top level is in no gap (`answersGap`), so gap resolution never
+  takes the status the step is checking.
+
+QA Testing waits on QA's pass, too. QA often passes a ticket by moving it to
+an intermediate status that people own before Done (In Acceptance, product
+acceptance). Before, no step paired with it, so QA Testing read it as QA
+sending the ticket back: Confirm QA's Status, Blocked (whose On Hold replaced
+In Acceptance in Jira) and Blocked for Human, where Resolved only blocked
+again and pushed In Testing. Now an `is-qa` step lists the statuses QA passes
+a ticket with as `qa-passed-statuses` (engine.js `qaPassedStatuses`;
+`["In Acceptance"]` when an is-qa step lists none; validated: a list of
+names on an is-qa step, none a status its exits leave on):
+- QA Testing's exit towards Confirm QA's Status excludes them, so the ticket
+  waits there as it does on In Testing: a `none` step whose exits read the
+  status alone, no agent, no slot or seat (plan.js `waitsOutside`), not
+  Operator Needed, in no gap. Done then ends the group at done.
+- Confirm QA's Status is given them after `--or`
+  (`ticket:refresh-ticket-system-status … In Testing --or In Acceptance`):
+  Jira says one of them live, exit 3, a no-op round back to waiting. Only the
+  first status is ever set or retried by the harness.
+- `sync_paired_status` never moves the ticket system out of one on a move
+  into a QA step, or out of one into a quarantine step (Blocked, Blocked for
+  Human); and a ticket that entered quarantine from a QA step with one (its
+  `ticket-system-status-was`) gets it back, not In Testing, when it returns to
+  that step (Resolved, or a Blocked run that resumes it).
+- Read QA's Feedback reads a QA status that is one of them as QA passing the
+  ticket (exit 0, `qa-passed: true`): no send-back, no operator, no fix
+  attempt; the run is done and the ticket follows its return-to step back to
+  QA to wait for Done.
+
+A ticket already Blocked for Human on In Acceptance recovers with Resolved
+(`ticket:human-review <project> <KEY> <var> blocked-for-human Resolved ""`):
+control moves it back to QA, the ticket system goes back to In Acceptance and
+QA Testing waits. Have AI Try Again does the same through Read QA's Feedback.
 
 Blocked checks first (ASS-390 AC4). After counting its attempts and before
 any agent is dispatched, Check First (`check-first`, `ticket:recheck-block`,
@@ -899,6 +1060,31 @@ resuming the ticket into the same loop. The loop is kept with the run in
 `blocks` (so Blocked for Human's record names it), and a loop run that ended
 with nothing to fix counts as a fix attempt (`loops`). Verify the Repaired
 Image re-checks the failing step too, its pass the repair's proof.
+
+An exit check's failure reaches Blocked's agents. A step whose exits ask a
+`script-succeeds` check (Generate Automated Tests and
+`automated-tests:verify-exist-and-runnable`) loops while it fails, and control
+used to keep only its no (the output went nowhere), so the troubleshooter
+could not tell why and handed the operator "run it yourself". Now:
+- Control keeps the exit and last lines of each check an agent's turn ends on
+  that fails on the variation, `check-failures` (by filled command, with when;
+  the same failure written once; a step's polled waits are not kept). Blocked's `{problem}` says those recorded before the block ("Exit
+  checks that failed before this block", facts.js `checkFailures`).
+- Check First, for a loop whose failing step is an agent's step with one
+  `script-succeeds` exit check, re-runs that check (on the host, the VM kept
+  running, on the ticket's branches) for its output: its last lines go in the
+  change log and the run's `recheck`, said in `{problem}` ("Check First
+  re-ran …"). Two different checks are none to re-run.
+- The host troubleshooter is told never to run `limactl` itself (its sandbox
+  blocks it), but to re-run the failing check as a bare `agent.sh` line, or a
+  read-only script through `vm:run`. Control also hands every command and
+  agent it runs `LIMA_HOME` as resolved (harness.local.json's `lima-home`),
+  and `lima-home.bash` finds itself when sourced from zsh, so a shell's
+  `lima_home` no longer reads Lima's default folder.
+- A VM started by hand while its variation is at Blocked or Blocked for Human
+  is stopped again by control's lifecycle within a tick. `vm:start` caught
+  that way now says so and names `vm:hold <project> <KEY> <var> on`, which
+  keeps it running for work by hand.
 
 Repair Environment fixes whatever blocks the ticket within its scope (ASS-390
 AC1): in the ticket's VM (or, before it is set up, its own host worktree) —
@@ -1263,16 +1449,34 @@ prompt's prompt.json `supported-models` leaves out (when it lists any). The
 dashboard's agents keep showing each agent's actual model, its record's —
 the step's configured one when it names one.
 
-The rule every prompt step in `engines/` follows: `"model":
-"claude-opus-5-5"` (Opus 5.5), except the review steps — those whose prompt
-is `code-review`, `code-review-grouped`, `security-review`,
-`security-review-grouped`, `review-plan`, `review-plan-grouped`,
-`review-root-cause-analysis`, `review-root-cause-analysis-grouped` or
-`review-work` — which name `"model": "claude-sonnet-5"` (Sonnet 5); and
+The rule every prompt step in `engines/` follows on the production install:
+`"model": "claude-sonnet-5-5"` (Sonnet 5.5), review steps included; and
 `grouped-plan`'s Write Execution Plan on a Stronger Model keeps
-`"model": "stronger"`. A project's own engines under
+`"model": "stronger"`, which harness.json's `stronger-model` sets to
+Sonnet 5.5 too. A project's own engines under
 `data/projects/<project>/engines/` are the operator's: they follow the rule
 by hand, or rotate while they name none.
+
+## Production facts without the operator (production-query)
+
+When a project's `project.json` sets `production-query` (README, "Read-only
+production queries"), a fact only production data holds is no blocking
+question. Every agent on the ticket's VM, workstation or cloud VM is told so
+in its `{where}` (`dispatch.js productionQueryLine`). The prompts with the
+questions guidance (enrich-ac, write-test-plan, root-cause-analysis,
+write-execution-plan, generate-automated-tests, generate-solution and test,
+all `-grouped`) and Blocked's Troubleshoot (in the VM and on the host) and
+Classify carry `{production-query}`, which `prompt.bash fill_ticket` fills
+from `production-query.js productionQueryGuidance`. It says: query the fact
+yourself with `db:query`, read-only and bounded, record the query and what
+it showed in `change-log-<variation>.md`, and ask only when the data can't
+be reached that way or the question is a decision. A block that waits only
+on such a fact is not the operator's. For a project without the setting, or
+a run with no ticket, the paragraph is left out with its blank line.
+`db:query` runs on the Mac. A VM reaches it through the forwarder: its own
+project, ticket and variation, the SQL on stdin (`-`), `--env` at most. It
+logs every call to `db-queries-<variation>.md`, a file `work:write` and
+`work:append` refuse.
 
 ## Host agents give agent.sh its content by file (ASS-428)
 
@@ -2095,7 +2299,14 @@ folder per variation.
   `vm:step-end [--completed <step>]` commits, pushes and cleans them the same
   way, so a variation
   moves between its VM and the workstation from step to step without losing
-  work.
+  work. Each of those takes about 40 seconds in a project of many
+  repositories, so control's pass ends and starts different variations'
+  steps at once, up to harness.json's `vm-step-concurrency` (4) of them, each
+  variation's own in order (its step's end before its next one's start).
+  Workstation claims and releases, and `vm:create`, still run one at a time.
+  Within one start or end, `step-trees.sh` fetches the repositories 8 at a
+  time (`STEP_TREES_FETCH_JOBS`) before working through them in turn; one
+  whose fetch failed there is fetched again in its turn, as before.
 - **Connections (AC5).** Control's phase keeps a workstation connected
   while a step runs on it, wants it, or a holder is to be ended — and, since
   ASS-469, while its seat is used (below); with no seat-holder and nobody
@@ -2681,6 +2892,13 @@ as waiting (`auto-merge`), so a red one needing the operator doesn't loop
 through no-op rounds. A new head, or a resolve or retry, sends it again; a
 reply alone does not (ASS-523: `merge-request:reply` no longer sets
 `feedback-acted`, so a round that only replied is also a no-op round).
+The failed pipeline it was sent for is recorded beside the head
+(`build-failed-pipeline`: GitLab's pipeline `id` and `created-at`, GitHub's
+failed `runs` and latest start; `MR_PIPELINE` in `merge-requests.bash`), and
+`merge-request:await-dependencies` records it at its round's start too. Another
+failed pipeline at the same head (a retry's, finishing after the round ended)
+is one no agent has seen: it is sent once more, then polled (or the
+operator's) as before. A row recorded before the pipeline was is held as before.
 
 ASS-523: one so polled whose open threads are each answered by the harness
 last, with a failed job beyond the review gate (`mr_reviewer_held` gives
@@ -2691,7 +2909,12 @@ check adds `"operator-needed": true`, `needs-operator` (`id`, `key`, `url`,
 open blocking questions, and no `approval-wait-expired`. grouped-merge's check
 sends it to `blocked-for-human`, ahead of `approval-wait-expired`; a project's
 own Release adds the same exit to its Team Code Review, as
-`test/fixtures/engines/grouped-release-example` does.
+`test/fixtures/engines/grouped-release-example` does. One that doesn't (written
+before ASS-523) is not left polling it for good: a script step whose output
+says `operator-needed`, none of its own exits matching, takes control's implied
+exit to its engine's `blocked-for-human` (`OPERATOR_NEEDED_EXIT` in
+`src/control/engine.js`), its output kept on the run so the feedback becomes
+the variation's, and the ticket is Operator Needed with Resolved.
 
 A re-arm after a push spends no Ensure Auto-Merge visit (ASS-518). A merge
 train aborts auto-merge on every push to the source branch, so a reviewer's

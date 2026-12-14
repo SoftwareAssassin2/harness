@@ -3,7 +3,7 @@
 set -euo pipefail
 
 # ASS-384. grouped-blocked runs it after project:check-on-master found no
-# failure on the latest master (absent, exit 3, or not proven, exit 4) for a
+# failure on the latest master (absent, exit 3, or not proven, exit 4), or did not ask master (own branch, exit 5: never a master bug), for a
 # block Classify put in the project's code: a failure there that is in what
 # the ticket's own code adds or changes is a defect the agents made and can
 # fix (a migration number another merge request took first, a check its own
@@ -18,7 +18,12 @@ set -euo pipefail
 #     (/repos/<basename>, in_project through limactl), among the files
 #     changed since the merge base with origin/<base> (the merge request's
 #     base for that repository, else origin's default branch) — committed,
-#     not committed, or new and untracked; or
+#     not committed, or new and untracked — and, whichever branch that
+#     checkout is on (a step may leave it on master), each branch of the
+#     variation's merge requests there still to merge, local and origin's
+#     (fetched first), from its merge base with its own base; or the diff of
+#     such a merge request, opened, on its forge (mr_files) when the VM shows
+#     no branch of it; or
 #   - (ASS-423) in a merge request of the ticket for that repository that has
 #     merged: its diff on the forge (merge-requests.bash mr_files: GitLab's
 #     …/merge_requests/<iid>/diffs, GitHub's …/pulls/<n>/files), not the VM's
@@ -64,7 +69,7 @@ set -euo pipefail
 # request's diff — prints { own-branch-fix: false, own-branch-why } and
 # exits 3, writing nothing: grouped-blocked goes on as before (the obstacle
 # fix on absent, Blocked for Human with check-on-master's feedback on not
-# proven). The attempts count toward ticket:fix-attempts's budget. Fails (1)
+# proven or own branch). The attempts count toward ticket:fix-attempts's budget. Fails (1)
 # on bad arguments, a bad variation, an unknown run, or a new merge request
 # that could not be planned.
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../vm.bash"
@@ -168,39 +173,67 @@ repo="${url##*/}"
 path="$(sed -E 's/(:[0-9]+)+$//; s#^/repos/[^/]+/##; s#^\./##' <<< "$file")"
 base="$(jq -r --arg r "$repo" "$NAMED"'first(.[] | select(.repository | named($r)) | .base // empty) // empty' <<< "$mrs")" || base=""
 
-# 1. The branch: in /repos/<repo>, the branch checked out, then each file changed since the merge base with origin/<base>.
+# 1. The branch: in /repos/<repo>, the branch checked out, then each file changed since the merge base with origin/<base>;
+# and each branch of the variation's merge requests there still to merge (not Merged or Closed), whichever branch the
+# checkout is on — a step may leave it on its base (master), so HEAD alone says nothing of the ticket's own branch:
+# the local branch and origin's (fetched first, when the forge answers), each from its merge base with its own base.
+# One "<branch>\t<file>" line each.
+wanted="$(jq -r --arg r "$repo" "$NAMED"'[.[] | select(.id != null and (.repository | named($r)) and (.status | IN("Merged", "Closed") | not)
+  and ((.branch // "") | test("^[A-Za-z0-9._/-]+$")) and ((.base // "") | test("^[A-Za-z0-9._/-]*$"))) | "\(.branch)=\(.base // "")"] | unique | join(" ")' <<< "$mrs")"
 own_in="" branch="" nots=()
 vm="$(vm_of "$command" "$project" "$key" "$variation")" || exit 1
 if [[ -z "$vm" ]]; then nots+=("$key $variation has no VM, so no branch of its own to read")
-elif ! changed="$(in_project "$command" "$project" "/repos/$repo" "set -euo pipefail; base=$(printf '%q' "$base")
+elif ! changed="$(in_project "$command" "$project" "/repos/$repo" "set -euo pipefail; base=$(printf '%q' "$base") wanted=$(printf '%q' "$wanted")
+  tag() { while IFS= read -r l; do printf '%s\t%s\n' \"\$1\" \"\$l\"; done; }
   [ -n \"\$base\" ] || { ref=\"\$(git symbolic-ref -q --short refs/remotes/origin/HEAD || echo origin/master)\"; base=\"\${ref#origin/}\"; }
-  git symbolic-ref -q --short HEAD || echo HEAD
+  cur=\"\$(git symbolic-ref -q --short HEAD || echo HEAD)\"
   mb=\"\$(git merge-base HEAD \"origin/\$base\")\"
-  { git diff --name-only \"\$mb\"; git ls-files --others --exclude-standard; } | sort -u" "$vm" 2>/dev/null)"; then
+  printf '%s\t\n' \"\$cur\"
+  { git diff --name-only \"\$mb\"; git ls-files --others --exclude-standard; } | sort -u | tag \"\$cur\"
+  for pair in \$wanted; do
+    b=\"\${pair%%=*}\" bb=\"\${pair#*=}\"; [ -n \"\$bb\" ] || bb=\"\$base\"
+    [ \"\$b\" != \"\$cur\" ] || continue
+    git fetch -q origin \"+refs/heads/\$b:refs/remotes/origin/\$b\" >/dev/null 2>&1 || true
+    for r in \"refs/heads/\$b\" \"refs/remotes/origin/\$b\"; do
+      git rev-parse -q --verify \"\$r^{commit}\" >/dev/null || continue
+      m=\"\$(git merge-base \"\$r\" \"origin/\$bb\" 2>/dev/null)\" || continue
+      printf '%s\t\n' \"\$b\"
+      git diff --name-only \"\$m\" \"\$r\" | tag \"\$b\"
+    done
+  done" "$vm" 2>/dev/null)"; then
   nots+=("the branch in $vm's /repos/$repo could not be read")
 else
-  branch="$(head -n 1 <<< "$changed")"
-  if grep -qxF -- "$path" <<< "$(tail -n +2 <<< "$changed")"; then own_in=branch
-  else nots+=("$path is not one the branch $branch in $repo adds or changes"); fi
+  branch="$(awk -F '\t' -v p="$path" '$2 == p { print $1; exit }' <<< "$changed")"
+  if [[ -n "$branch" ]]; then own_in=branch
+  else nots+=("$path is not one the branch $(cut -f 1 <<< "$changed" | awk 'NF && !seen[$0]++' | paste -sd ',' - | sed 's/,/, /g') in $repo adds or changes"); fi
 fi
 
-# 2. (ASS-423) The ticket's merged merge requests for <repo>: each one's diff on its forge.
-merged=() unread=()
+# 2. The ticket's merge requests for <repo> on their forge: each one's diff. (ASS-423) A Merged one — the VM's checkout
+# shows nothing of it once it merged; one still open whose branch the VM did not show (its checkout elsewhere, the
+# branch not fetched) — its own branch, as the forge has it.
+merged=() unread=() open_hit=""
 if [[ -z "$own_in" ]]; then
   MRS="$mrs" URLS="$(jq -c 'map(.repository // "")' <<< "$mrs")"
-  indexes="$(jq -r --arg r "$repo" "$NAMED"'to_entries[] | select(.value.id != null and .value.status == "Merged" and (.value.key // "") != "" and (.value.repository | named($r))) | .key' <<< "$mrs")"
-  # glab's login asked once here, not by each call (a logged-out glab: each merged one unread, below).
+  sel() { jq -r --arg r "$repo" "$NAMED"'to_entries[] | select(.value.id != null and ('"$1"') and (.value.key // "") != "" and (.value.repository | named($r))) | .key' <<< "$mrs"; }
+  indexes="$(sel '.value.status != "Closed"')" merged_indexes="$(sel '.value.status == "Merged"')"
+  # glab's login asked once here, not by each call (a logged-out glab: each one unread, below).
   if grep -q . <<< "$indexes" && jq -e 'any(.[]; . != "" and (startswith("https://github.com/") | not))' <<< "$URLS" >/dev/null; then glab_authenticated "$command" 2>/dev/null || true; fi
   for i in $indexes; do
+    is_merged="$(jq -r --argjson i "$i" '.[$i].status == "Merged"' <<< "$mrs")"
     if files="$(mr_files "$command" "$i")"; then
-      ! grep -qxF -- "$path" <<< "$files" || merged+=("$(mr_name "$i")")
+      grep -qxF -- "$path" <<< "$files" || continue
+      if [[ "$is_merged" == true ]]; then merged+=("$(mr_name "$i")")
+      elif [[ -z "$open_hit" ]]; then open_hit="$(jq -r --argjson i "$i" '.[$i].branch // ""' <<< "$mrs")"; [[ -n "$open_hit" ]] || open_hit="$(mr_name "$i")"; fi
+    elif [[ "$is_merged" == true ]]; then unread+=("merged $(mr_name "$i")")
     else unread+=("$(mr_name "$i")"); fi
   done
-  if (( ${#merged[@]} > 0 )); then own_in=merged
+  if [[ -n "$open_hit" ]]; then own_in=branch branch="$open_hit"
+  elif (( ${#merged[@]} > 0 )); then own_in=merged
   elif [[ -z "$indexes" ]]; then nots+=("it has no merged merge request in $repo")
   else
-    why="none of its merged merge requests in $repo adds or changes it"
-    (( ${#unread[@]} == 0 )) || why="its merged $(printf '%s, ' "${unread[@]}" | sed 's/, $//') in $repo could not be read from the forge"
+    if [[ "$indexes" == "$merged_indexes" ]]; then why="none of its merged merge requests in $repo adds or changes it"
+    else why="none of its merge requests in $repo adds or changes it"; fi
+    (( ${#unread[@]} == 0 )) || why="its $(printf '%s, ' "${unread[@]}" | sed 's/, $//') in $repo could not be read from the forge"
     nots+=("$why")
   fi
 fi

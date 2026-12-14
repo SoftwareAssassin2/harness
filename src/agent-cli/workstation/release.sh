@@ -68,5 +68,5 @@ if [[ -n "$holder" && -z "$force" ]] && wsv_busy "$project" "$(jq -r .ticket <<<
   echo "$command: $(jq -r '"\(.ticket) \(.variation)"' <<< "$holder") still has an agent at work on $project's workstation $id; --force to free it anyway" >&2
   exit 1
 fi
-[[ "$wsv_completed" != completed || -z "$holder" ]] || wsv_message="$(jq -r --arg s "$step" '"\(.ticket) \(.variation) \($s): what the step left uncommitted, committed by the harness at its end (ASS-468)"' <<< "$holder")"
+[[ "$wsv_completed" != completed || -z "$holder" ]] || wsv_message="$(harness_commit_message "commit what $step left uncommitted ($(jq -r '"\(.ticket) \(.variation)"' <<< "$holder"))")"
 wsv_release "$command" "$project" "$id"

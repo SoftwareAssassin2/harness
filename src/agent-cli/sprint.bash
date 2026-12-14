@@ -54,8 +54,15 @@
 # After a move, sync_paired_status makes the ticket system follow: the
 # ticket's ticket-system-status becomes the paired-ticket-system-status of the
 # variation's step (in its state-engine) when that differs, through
-# ticket:set-ticket-system-status, which says so on stdout; a step without
-# one, or an engine not found, changes nothing. Only the top level pairs: a
+# ticket:set-ticket-system-status, which says so on stdout ("… ticket system
+# status → <status>", or "→ <status> failed: <why>" when the ticket system
+# refused it: the move stands, the failure kept on the ticket as
+# ticket-system-status-failed, the sprint's status left as the ticket
+# system's); a step without
+# one, or an engine not found, changes nothing. The status it replaces, when
+# the ticket had one, is kept on the variation's latest state change as
+# ticket-system-status-was (QA's own as the QA step sends it to Blocked,
+# which ticket:qa-feedback reads). Only the top level pairs: a
 # step inside a sub-engine takes its group step's (ASS-67). First, a variation
 # now at its engine's done step (is-done) takes the ticket's worked-manually
 # off (ASS-166, ticket:set-manual): a ticket done is no longer worked by hand,
@@ -156,6 +163,48 @@ variation_status() {
     | $v["harness-status"] | recurse(.["sub-status"] // empty) | select(.state != null) | "\(.["state-engine"] // "")\t\(.state)"' "$file"
 }
 
+# qa_passed_of <command> <project> <steps-json> <step-id> — the JSON list of statuses the step reads as QA
+# passed (engine.js qaPassedStatuses: an is-qa step's qa-passed-statuses, else ["In Acceptance"]), its
+# sub-engine's is-qa steps' too when it runs one (a project's QA step running grouped-qa); [] for none.
+qa_passed_of() {
+  local command="$1" project="$2" steps="$3" id="$4" step sub='[]' name
+  step="$(jq -c --arg id "$id" 'first(.[] | select(.id == $id)) // null' <<< "$steps" 2>/dev/null || echo null)"
+  name="$(jq -r 'if .action.type? == "state-engine" then .action.engine // empty else empty end' <<< "$step" 2>/dev/null || true)"
+  [[ -z "$name" ]] || sub="$(engine_steps_of "$command" "$name" "$project" 2>/dev/null || echo '[]')"
+  jq -nc --argjson step "${step:-null}" --argjson sub "$sub" '
+    def passed: if .["is-qa"] == true then (.["qa-passed-statuses"] // ["In Acceptance"]) else [] end;
+    [($step // {} | passed), ($sub[] | passed)] | add // [] | unique'
+}
+
+# qa_passed_move <command> <project> <engine> <state> <current-status> <variation-json> — after a top-level move
+# into <state>, whether the ticket system keeps a status QA passed the ticket with rather than taking the step's
+# pairing: "keep" when <current-status> is one the QA step moved into or out of reads as passed (qa_passed_of) and
+# the move is into that QA step or out of it into a quarantine step (Blocked, Blocked for Human); "restore:<status>"
+# when the move is back into a QA step from quarantine, and the ticket entered quarantine from that very step with
+# a passed status (the move's ticket-system-status-was) that Blocked's pairing (On Hold) then replaced — so a
+# ticket blocked before QA Testing waited on In Acceptance goes back to it (Resolved, or a run that resumes it);
+# else nothing.
+qa_passed_move() {
+  local command="$1" project="$2" engine="$3" state="$4" current="$5" v="$6" steps from to_passed from_passed
+  steps="$(engine_steps_of "$command" "$engine" "$project" 2>/dev/null)" || return 0
+  from="$(jq -r '[.["state-changes"] // [] | .[] | select(.["sub-state-change"] == null and .["from-state"] != .["to-state"])] | last | .["from-state"] // empty' <<< "$v")"
+  to_passed="$(qa_passed_of "$command" "$project" "$steps" "$state")"
+  from_passed="$(qa_passed_of "$command" "$project" "$steps" "$from")"
+  jq -nr --argjson steps "$steps" --argjson v "$v" --arg state "$state" --arg from "$from" --arg current "$current" \
+    --argjson to "$to_passed" --argjson out "$from_passed" '
+    def step($id): first($steps[] | select(.id == $id)) // null;
+    def quarantine($id): step($id) as $s | $s != null and ($s.sequence == 0 or $s["is-blocked-state"] == true or $s["follow-return-to-state"] == true);
+    def qa($id): step($id)["is-qa"] == true;
+    if qa($state) and ($to | index($current)) != null then "keep"
+    elif qa($from) and quarantine($state) and ($out | index($current)) != null then "keep"
+    elif qa($state) and quarantine($from) then
+      ([$v["state-changes"] // [] | .[] | select(.["sub-state-change"] == null and .["from-state"] != .["to-state"]
+          and quarantine(.["to-state"]) and (quarantine(.["from-state"]) | not))] | last) as $entry
+      | if $entry != null and $entry["from-state"] == $state and ($to | index($entry["ticket-system-status-was"] // "")) != null
+        then "restore:\($entry["ticket-system-status-was"])" else empty end
+    else empty end'
+}
+
 sync_paired_status() {
   local command="$1" project="$2" ticket="$3" variation="$4" file state engine current paired
   ! in_backlog "$command" "$project" "$ticket" || return 0
@@ -169,8 +218,34 @@ sync_paired_status() {
   fi
   paired="$(engine_steps_of "$command" "$engine" "$project" 2>/dev/null | jq -r --arg id "$state" 'first(.[] | select(.id == $id) | .["paired-ticket-system-status"] // empty) // empty' 2>/dev/null || true)"
   [[ -n "$paired" && "$paired" != "$current" ]] || return 0
-  "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ticket/set-ticket-system-status.sh" "$project" "$ticket" "$paired"
-  echo "$command: $ticket ticket system status → $paired"
+  # The status it replaces kept on the move that replaced it (ticket-system-status-was): QA's own (In Progress, say)
+  # as the QA step sends the ticket to Blocked, whose On Hold replaces it, for Blocked to read (ticket:qa-feedback).
+  [[ -z "$current" ]] || update_whole_ticket "$command" "$project" "$ticket" --arg name "$variation" --arg was "$current" '
+    .variations |= map(if .name == $name and (.["is-deleted"] | not) and ((.["state-changes"] // []) | length) > 0
+      then .["state-changes"][-1]["ticket-system-status-was"] = $was else . end)'
+  # QA passed the ticket (a status its QA steps wait on until Done: engine.js qaPassedStatuses, In Acceptance), and
+  # people own what follows: the harness never moves the ticket system out of it, nor back to In Testing.
+  local verdict
+  verdict="$(qa_passed_move "$command" "$project" "$engine" "$state" "$current" "$(jq -c --arg key "$ticket" --arg name "$variation" '
+    first((.features, .bugs, .spikes) // [] | .[] | select(.key | ascii_downcase == ($key | ascii_downcase)))
+    | (.variations // [] | map(select(.name == $name and (.["is-deleted"] | not))) | first) // {}' "$file")")" || verdict=""
+  case "$verdict" in
+    keep) echo "$command: $ticket ticket system status left at $current (QA passed it; not moved to $paired)"; return 0 ;;
+    restore:*) paired="${verdict#restore:}"; [[ "$paired" != "$current" ]] || return 0 ;;
+  esac
+  # A set that fails (a Jira transition that did not take, ticket:set-ticket-system-status exit 2) never fails
+  # the move, which is made: it is said, on stdout for control's log and on stderr, and kept on the ticket
+  # (ticket-system-status-failed), the sprint still mirroring the status the ticket system has.
+  local err status=0
+  err="$(mktemp)"
+  "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/ticket/set-ticket-system-status.sh" "$project" "$ticket" "$paired" 2>"$err" || status=$?
+  cat "$err" >&2
+  if [[ $status -eq 0 ]]; then
+    echo "$command: $ticket ticket system status → $paired"
+  else
+    echo "$command: $ticket ticket system status → $paired failed: $(tail -n 1 "$err" | cut -c 1-300)"
+  fi
+  rm -f "$err"
 }
 
 recheck_requirements() {

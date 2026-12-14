@@ -10,6 +10,7 @@ import { switchOff, blocksTicket } from './engine.js';
 import { switchedOffStepErrors } from '../workflow/validate.js';
 import { obsoleteKeysOf, withoutObsolete } from '../workflow/obsolete.js';
 import { devEnvironments, devEnvironmentsErrors } from './dev-environments.js';
+import { productionQueryErrors } from './production-query.js';
 import { loadWorkstations } from './workstation-connection.js';
 import { loadSeats } from './seat-kinds.js';
 import { readJson, readJsonOnce, readJsonCached, sweepCached, deepFreeze } from './read.js';
@@ -205,7 +206,8 @@ function sweepMemos() {
 // memory-hold.json — control's hold on its new VMs for want of memory, the variations held — or null, ASS-404), memoryWait (ASS-420: its memory-wait.json — the variations refused a seat for want of memory for their VMs — or null),
 // devEnvironmentsErrors (ASS-431: what is wrong with its dev-environments, each naming the field; [] for none,
 // as for a project without one) and devEnvironments (its { mode, workstations }: dev-environments.js; null while
-// it is wrong), workstations (ASS-433: its workstations.json — each workstation's state, connection and last
+// it is wrong), productionQueryErrors (what is wrong with its production-query, db:query's tool: production-query.js;
+// [] for none, as for a project without one), workstations (ASS-433: its workstations.json — each workstation's state, connection and last
 // connect error, workstation-connection.js loadWorkstations — or {}), seats (ASS-469: its seats.json's records, who
 // holds which in-progress seat, a VM seat or a workstation's: seats.js, seat-kinds.js loadSeats — or []) }, in folder order, contextWindows (the learned
 // context-windows.json — { <model>: tokens } — or {}, ASS-190) and diskSpace
@@ -267,7 +269,7 @@ export function loadState(paths) {
       const devErrors = devEnvironmentsErrors(json);
       return { id, json, engineName, engines: own, switchedOffErrors, engine: own[engineName], refinementName, refinement: own[refinementName], sprintFile, sprint, tickets, backlog, asking: openBlocking(dir, [...tickets, ...backlog], read), outside: loadOutside(dir, read),
         gcloudRequiresReauthentication: requiresReauthentication(dir, 'gcloud'), glabRequiresReauthentication: requiresReauthentication(dir, 'glab'), rateLimit, claudeUsage, credentialsHold, memoryHold, memoryWait,
-        devEnvironmentsErrors: devErrors, devEnvironments: devErrors.length ? null : devEnvironments(json), workstations: loadWorkstations(dir, read), seats: loadSeats(dir, read) };
+        devEnvironmentsErrors: devErrors, devEnvironments: devErrors.length ? null : devEnvironments(json), productionQueryErrors: productionQueryErrors(json), workstations: loadWorkstations(dir, read), seats: loadSeats(dir, read) };
     });
   const state = {
     harness: read(paths.harness),

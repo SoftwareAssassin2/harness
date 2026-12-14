@@ -4,6 +4,8 @@
 #   source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../ticket-system.bash"
 #   ticket_system <command> <project>   # "jira" when data/projects/<project>/project.json has a jira work-source, else ""
 #   acli_run <command> <acli args…>     # runs acli, or says what it would run when ACLI_DISABLED=1 (tests)
+#   jira_status <command> <key>         # the Jira issue's status now, read live (fails when it cannot be read)
+#   jira_transition <command> <key> <status>   # transitions it, checking it took (acli exits 0 when it did not), retried
 #   home_project <command> <project> <key>   # the project the ticket lives in: an off-board key (the harness's own, ASS-n), the harness project's; any other, <project>
 #   key_project <command> <key>              # the project whose own key prefix the key carries (an off-board key-prefix, or a Jira board's project key); nothing when none
 #   story_point_scale <command> <project>    # the project's story-point scale, a JSON array (ASS-152)
@@ -29,6 +31,46 @@ acli_run() {
   else
     acli "$@"
   fi
+}
+
+# jira_status <command> <key> — the Jira issue's status now, read live
+# (`acli jira workitem view <key> --fields status --json`), never the
+# sprint's mirror; fails, printing nothing, when it cannot be read (acli
+# failing, no status in its answer, or ACLI_DISABLED).
+jira_status() {
+  local out name
+  [[ "${ACLI_DISABLED:-}" != 1 ]] || return 1
+  out="$(acli jira workitem view "$2" --fields status --json 2>/dev/null)" || return 1
+  name="$(jq -r '(if type == "array" then first(.[]) else . end) | .fields.status.name // empty' <<< "$out" 2>/dev/null)" || return 1
+  [[ -n "$name" ]] || return 1
+  printf '%s\n' "$name"
+}
+
+# jira_transition <command> <key> <status> — `acli jira workitem transition`,
+# checked: acli exits 0 on a transition it could not make (no such transition
+# from the issue's status, no permission; "✗ Failure", successCount 0 with
+# --json), so its JSON is read. One that did not take is tried again
+# (TRANSITION_ATTEMPTS in all, default 2, TRANSITION_RETRY_SECONDS apart,
+# default 3); before each retry, and after the last, the issue's own status is
+# read (jira_status): already <status> is success. Fails, printing why on
+# stdout, when it never took. Under ACLI_DISABLED it only says what it would
+# run (acli_run), and succeeds.
+jira_transition() {
+  local command="$1" key="$2" status="$3" attempt=1 out why err
+  if [[ "${ACLI_DISABLED:-}" == 1 ]]; then acli_run "$command" jira workitem transition --key "$key" --status "$status" --yes --json; return 0; fi
+  err="$(mktemp)"
+  while :; do
+    if out="$(acli jira workitem transition --key "$key" --status "$status" --yes --json 2>"$err")" \
+      && jq -e '(.successCount // 0) >= 1 or any(.results[]?; (.status // "" | ascii_upcase) == "SUCCESS")' <<< "$out" >/dev/null 2>&1; then
+      rm -f "$err"; return 0
+    fi
+    why="$(jq -r '[.results[]? | .message // empty] | join("; ")' <<< "$out" 2>/dev/null || true)"
+    [[ -n "$why" ]] || why="$(cat "$err" - <<< "$out" | tr '\n' ' ' | head -c 300)"
+    if [[ "$(jira_status "$command" "$key" || true)" == "$status" ]]; then rm -f "$err"; return 0; fi
+    if (( attempt >= ${TRANSITION_ATTEMPTS:-2} )); then rm -f "$err"; printf '%s\n' "${why:-acli said nothing}"; return 1; fi
+    attempt=$((attempt + 1))
+    sleep "${TRANSITION_RETRY_SECONDS:-3}"
+  done
 }
 
 # off_board_prefix <command> <project> — the key prefix of the project's

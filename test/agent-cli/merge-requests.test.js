@@ -2399,3 +2399,70 @@ test('ASS-523 AC3: await-dependencies with MERGES_AWAITED — a dependency at a 
   assert.equal(p.code, 2, p.err);
   assert.ok(p.out.waiting[0].needs.includes('pipeline-running'), JSON.stringify(p.out));
 });
+
+// Once per head, but per failed pipeline too: the failed pipeline an MR was sent to Address Merge Request Feedback
+// for is recorded with its head (build-failed-pipeline, MR_PIPELINE). Another pipeline failing at that head — a
+// retry's, finished after the round ended — is a failure no agent has seen: sent once more, then polled (or the
+// operator's) as before. The same pipeline seen again, or a row recorded before the pipeline was, is held as before.
+const RETRIED = { ...RED, head_pipeline: { id: 56, status: 'running' } };
+const RED_56 = { ...RED, head_pipeline: { id: 56, status: 'failed' } };
+
+test('check — a build-failed MR sent at a head records its pipeline; a retry whose new pipeline fails after the round at the same head is sent once more, then polled', async () => {
+  const f = await single(RED);
+  assert.deepEqual(await checked(f), SENT);
+  assert.deepEqual(f.mrs()[0]['build-failed-pipeline'], { id: 55 });
+  assert.deepEqual(await checked(f), POLLED, 'the same pipeline: polled');
+  // The round retried it (merge-request:retry: feedback-acted), its new pipeline 56 still running at the next check.
+  f.record({ 1: { 'feedback-acted': true, 'retried-head': HEAD } });
+  view(f, 'app', 7, RETRIED);
+  const running = await checked(f);
+  assert.ok(!running.reasons.includes('build-failed'), JSON.stringify(running));
+  assert.equal(f.mrs()[0]['feedback-acted'] ?? null, null, 'cleared by the check');
+  // Pipeline 56 fails at the same head: a failure the round never saw — sent, then polled.
+  view(f, 'app', 7, RED_56);
+  assert.deepEqual(await checked(f), SENT, 'another pipeline at the same head: sent once more');
+  assert.deepEqual(rowHeads(f), [HEAD, HEAD]);
+  assert.deepEqual(f.mrs()[0]['build-failed-pipeline'], { id: 56 });
+  for (let i = 0; i < 2; i++) assert.deepEqual(await checked(f), POLLED, `then polled (${i + 1})`);
+});
+
+test('check — a row sent before its pipeline was recorded (build-failed-head alone) is polled at that head as before', async () => {
+  const f = await single(RED);
+  f.record({ 1: { 'checked-head': HEAD, 'build-failed-head': HEAD } });
+  for (let i = 0; i < 2; i++) assert.deepEqual(await checked(f), POLLED, `run ${i + 1}`);
+  assert.equal(f.mrs()[0]['build-failed-pipeline'] ?? null, null, 'nothing recorded while it is held');
+});
+
+test('check — operator-needed at a head, then another pipeline failing beyond the gate at that head: sent to Address Merge Request Feedback once more, not operator-needed; unchanged after that, operator-needed again', async () => {
+  const f = await beyondGate();
+  f.forge.route('glab', /^api projects\/g%2Fapp\/pipelines\/56\/jobs\?scope=failed --hostname gitlab.com$/, { out: [{ name: 'unit', allow_failure: false }] });
+  assert.deepEqual(await checkOf(f), NOT_HELD);
+  await replied(f);
+  assert.equal((await checkOf(f))['operator-needed'], true);
+  view(f, 'app', 7, { ...BEYOND, head_pipeline: { id: 56, status: 'failed' } });
+  const again = await checkOf(f);
+  assert.deepEqual(again, NOT_HELD, JSON.stringify(again));
+  assert.deepEqual(f.mrs()[0]['build-failed-pipeline'], { id: 56 });
+  const then = await checkOf(f);
+  assert.equal(then['operator-needed'], true, JSON.stringify(then));
+  assert.deepEqual(then['needs-operator'], [{ id: 1, key: '!7', url: HELD_URL, jobs: ['unit'], threads: ['d1'] }]);
+});
+
+test('await-dependencies — a build-failed dependency sent at a head records its pipeline; another pipeline failing at that head exits 4 once more, then 2; a row without a recorded pipeline is polled as before', async () => {
+  const f = await sentAt();
+  assert.equal((await awaiting(f)).code, 4);
+  assert.deepEqual(f.mrs()[0]['build-failed-pipeline'], { id: 55 }, 'recorded at the round\'s start');
+  assert.equal((await awaiting(f)).code, 2, 'the same pipeline: polled');
+  view(f, 'lib', 7, { web_url: LIB_7, draft: false, sha: HEAD, head_pipeline: { id: 56, status: 'failed' } });
+  pipelineOf(f, 'lib', 56, { jobs: [{ name: 'unit', status: 'failed', allow_failure: false }], bridges: [] });
+  const again = await awaiting(f);
+  assert.equal(again.code, 4, again.err);
+  assert.deepEqual(f.mrs()[0]['build-failed-pipeline'], { id: 56 });
+  assert.equal(f.mrs()[0]['checked-head'], HEAD);
+  assert.equal((await awaiting(f)).code, 2, 'then polled');
+  // Sent before the pipeline was recorded: held as before.
+  const old = await sentAt();
+  assert.equal((await awaiting(old)).code, 4);
+  old.record({ 1: { 'build-failed-pipeline': null } });
+  assert.equal((await awaiting(old)).code, 2);
+});

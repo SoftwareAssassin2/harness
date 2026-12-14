@@ -10,7 +10,7 @@
 import { readFileSync, writeFileSync, mkdtempSync, rmSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parseBoardUrl } from './jira.js';
+import { parseBoardUrl, restOf } from './jira.js';
 import { scanMergeRequests } from './merge-requests.js';
 import { syncMergedMergeRequests } from './merged-merge-requests.js';
 import { syncOffBoardAnalytics } from './off-board-analytics.js';
@@ -87,7 +87,8 @@ import { dataDir } from '../data-folder.js';
 //    unless backlog.json lists it not yet Done: to the backlog (ASS-296).
 // 5. Comments (ASS-37), on a comment cycle: for each Jira sprint and backlog
 //    ticket, its comments (adapters.jira.fetchComments) — `ticket:sync-jira-
-//    comments <project> <key> <file>`. One that fails keeps what it had and
+//    comments <project> <key> <file>` — their dates read from Jira's REST
+//    API (the work source's api-email and api-token), which acli never prints. One that fails keeps what it had and
 //    the cycle goes on; it is logged only when it starts failing.
 // 5b. Analytics (ASS-406), every cycle, for a project whose jira work source
 //    has api-email and api-token (Jira REST's basic auth), when adapters.
@@ -246,10 +247,12 @@ export async function runCycle({ root, project, now = new Date(), adapters, exec
     }
 
     // 5. Comments: a ticket that fails is logged once, until it works again.
+    // Their dates from Jira's REST API when the work source has api-email and api-token (acli prints none).
     if (comments && jiraKeys.length) {
+      const rest = restOf(source, fetchFn);
       for (const key of jiraKeys) {
         try {
-          await call(['ticket:sync-jira-comments', project, key], { comments: await adapters.jira.fetchComments({ key }, exec) });
+          await call(['ticket:sync-jira-comments', project, key], { comments: await adapters.jira.fetchComments({ key, ...(rest ? { rest } : {}) }, exec) });
           comments.delete(key);
         } catch (err) {
           if (!comments.has(key)) log(`${key}: comments skipped: ${String(err.message ?? err).split('\n')[0]}`);

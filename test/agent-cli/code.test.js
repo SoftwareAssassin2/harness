@@ -111,7 +111,7 @@ test('merge-request:create pushes the branch (with a first commit when it has no
   const { stdout } = await f.agent('merge-request:create', 'p', 'ABC-3', 'A');
   assert.deepEqual(JSON.parse(stdout), { iid: 42, url: 'https://gitlab.com/group/project/-/merge_requests/42', created: true });
   assert.equal(git(f.origin, 'rev-parse', '--verify', 'refs/heads/change/ABC-3').length, 40);          // pushed
-  assert.equal(git(f.origin, 'log', '-1', '--format=%s', 'change/ABC-3'), 'ABC-3: start');             // the first commit, so the request has something to show
+  assert.equal(git(f.origin, 'log', '-1', '--format=%s', 'change/ABC-3'), 'chore: start ABC-3');       // the first commit, conventional (a GitLab push rule may require it), so the request has something to show
   assert.deepEqual(f.glabLog(), [
     'auth status',                                                         // logged in (ASS-54): asked once, first
     'api projects/group%2Fproject/repository/branches/change%2FABC-3',      // not there yet: asked again, two seconds later
@@ -310,6 +310,32 @@ test('automated-tests:verify-exist-and-runnable runs each test\'s list command i
   }
 });
 
+// Test-first: a list command that compiles the code under test fails on names the solution has yet to write. The failure says so, with what
+// to record instead, and is kept in the ticket's folder (automated-tests-check-<V>.md) for the step's next agent and Blocked; a pass removes it.
+test('automated-tests:verify-exist-and-runnable names a list command that compiles code the solution has yet to write, keeps the failure in automated-tests-check-<V>.md, and a pass removes it', async () => {
+  const f = await withTests([{ list: 'echo "./pkg/foo_test.go:12:9: undefined: NewThing"; echo "FAIL demo/pkg [build failed]"; exit 1', run: 'exit 1' }]);
+  const note = join(f.folder, 'automated-tests-check-A.md');
+  await fails(f.agent('automated-tests:verify-exist-and-runnable', 'p', 'ABC-3', 'A'), /list command failed \(exit 1\)[\s\S]*undefined: NewThing[\s\S]*names the tests without compiling them/);
+  const kept = readFileSync(note, 'utf8');
+  assert.match(kept, /^# Automated tests check failed/);
+  assert.match(kept, /undefined: NewThing/);
+  assert.match(kept, /grep -hoE/);
+  // Any other failure is kept too, without the compile hint.
+  writeFileSync(join(f.folder, 'automated-tests-A.json'), JSON.stringify([{ list: 'echo boom; exit 2', run: 'true' }]));
+  await fails(f.agent('automated-tests:verify-exist-and-runnable', 'p', 'ABC-3', 'A'), /list command failed \(exit 2\)/);
+  assert.doesNotMatch(readFileSync(note, 'utf8'), /without compiling/);
+  // A list that reads the names without compiling passes, and the note goes.
+  writeFileSync(join(f.folder, 'automated-tests-A.json'), JSON.stringify([{ list: 'echo TestNewThing', run: 'exit 1' }]));
+  assert.deepEqual(JSON.parse((await f.agent('automated-tests:verify-exist-and-runnable', 'p', 'ABC-3', 'A')).stdout), { tests: 1, listed: ['TestNewThing'] });
+  assert.equal(existsSync(note), false);
+});
+
+// A listed line that starts with "-" (yq prints "---" between two files' documents) is a name like any other, never an option to jq.
+test('automated-tests:verify-exist-and-runnable keeps a listed line starting with "-", such as yq\'s "---" between files, and passes', async () => {
+  const f = await withTests([{ list: 'printf "first\\n---\\nsecond\\n-x\\n"', run: 'exit 1' }]);
+  assert.deepEqual(JSON.parse((await f.agent('automated-tests:verify-exist-and-runnable', 'p', 'ABC-3', 'A')).stdout), { tests: 1, listed: ['first', '---', 'second', '-x'] });
+});
+
 // ASS-498: two merge requests in one repository — an entry's "merge-request": <id> has its list command run with that MR's branch checked out.
 const HEAD = f => git(f.worktree, 'rev-parse', '--abbrev-ref', 'HEAD');
 
@@ -353,6 +379,34 @@ test('ASS-498 AC1: automated-tests:verify-exist-and-runnable fails on an unplann
     const g = await withMergeRequestBranches([{ list: 'ls a.test.js', run: 'true', 'merge-request': 1 }, { list, run: 'true', 'merge-request': 1 }]);
     await fails(g.agent('automated-tests:verify-exist-and-runnable', 'p', 'ABC-3', 'A'), message);
     assert.equal(HEAD(g), 'change/ABC-3', `restored after: ${list}`);
+  }
+});
+
+// A merge request already Merged: the forge deleted its branch, its tests on the default branch — listed on the checkout as it stands.
+function setPlan(f, edit) {
+  const file = join(f.dir, 'projects', 'p', 'sprints', 'sprint-10', 'sprint.json');
+  const sprint = JSON.parse(readFileSync(file, 'utf8'));
+  edit(sprint.features[0].variations[0]['merge-request']);
+  writeFileSync(file, JSON.stringify(sprint, null, 4));
+}
+
+test('automated-tests:verify-exist-and-runnable lists a Merged merge request\'s entry on the checkout as it stands, its branch gone; an open one\'s still on its branch', async () => {
+  const where = 'git rev-parse --abbrev-ref HEAD';
+  const f = await withMergeRequestBranches([{ list: where, run: 'true', 'merge-request': 1 }, { list: where, run: 'true', 'merge-request': 2 }]);
+  setPlan(f, plan => { plan[1].status = 'Merged'; plan[1]['build-status'] = 'Merged'; });
+  git(f.ws, 'branch', '-D', 'change/ABC-3-2');   // the forge deleted the merged branch
+  setPlan(f, plan => { plan[0].status = 'Open'; });
+  assert.deepEqual(JSON.parse((await f.agent('automated-tests:verify-exist-and-runnable', 'p', 'ABC-3', 'A')).stdout).listed, ['change/ABC-3-1', 'change/ABC-3']);
+  assert.equal(HEAD(f), 'change/ABC-3');
+});
+
+test('automated-tests:verify-exist-and-runnable still fails on a merge request not Merged whose branch is gone', async () => {
+  for (const status of ['Open', 'Closed', 'Not Created']) {
+    const f = await withMergeRequestBranches([{ list: 'echo b.test.js', run: 'true', 'merge-request': 2 }]);
+    setPlan(f, plan => { plan[1].status = status; });
+    git(f.ws, 'branch', '-D', 'change/ABC-3-2');
+    await fails(f.agent('automated-tests:verify-exist-and-runnable', 'p', 'ABC-3', 'A'), /could not check out merge request 2's branch: no repository has change\/ABC-3-2/);
+    assert.equal(HEAD(f), 'change/ABC-3');
   }
 });
 

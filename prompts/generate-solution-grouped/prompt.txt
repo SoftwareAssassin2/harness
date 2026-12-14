@@ -1,5 +1,5 @@
 Build the solution for ticket {ticket}, variation {variation} of project {project}.
-
+{sent-back}
 Variation {variation}'s brief: if {ticket-folder}/variation-brief-{variation}.md exists, read it before anything else — it says how this variation is to be built, the ticket being built more than one way. Where it conflicts with the ticket's answered questions ({ticket-folder}/questions-and-answers.json) or its description, the brief wins, for variation {variation} only. Another variation's brief, or its files (named -<variation>), are not yours. No brief: go by the ticket and its answers as they are.
 
 {where}
@@ -31,6 +31,8 @@ Own-branch fix: an "## Own-branch fix" section of execution-plan-{variation}.md 
 Don't widen the work beyond the plan and the acceptance criteria.
 
 A golden-image rebuild ticket ("fast-track": true in {ticket-folder}/ticket.json, titled "Rebuild golden-<project>") changes no code and has no merge request: skip step 2. Start the rebuild on the Mac: {agent-sh} vm:build-golden-start <project>, <project> from its title. It starts the ~50-minute build detached and returns at once, its JSON saying the status — don't wait for it: Test checks it. It does nothing while a build runs or once the image is current. Record what it said in change-log-{variation}.md (step 4).
+
+{production-query}
 
 Questions: ask only what the code, the docs, the ticket and {ticket-folder}/questions-and-answers.json can't settle, with `{agent-sh} question:ask {project} {ticket} <--blocking|--non-blocking> "<question>" "<why it is asked>" "<recommended answer>"` — never by writing {ticket-folder}/questions-and-answers.json. --blocking when a wrong guess would cost rework, be irreversible, or is a product or business call only the operator can make: the ticket gets no agent until it is answered, so finish this step without guessing. Else --non-blocking: go on with your recommended answer, recorded as the assumption; an answer that differs comes back as a requirements change.
 

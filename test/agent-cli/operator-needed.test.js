@@ -145,3 +145,36 @@ test('ASS-506: one project named prints that project alone', () => {
   const f = fixture();
   assert.deepEqual(Object.keys(JSON.parse(cli(f, 'q').stdout)), ['q']);
 });
+
+// An open blocking question on a ticket whose variation works at a step that
+// reports a wait of its own — a merge request feedback step's "Waiting on
+// <repo> !<n>: its pipeline failed …" in its ai-feedback — and on one waiting
+// at a gate besides: the question is in the reason, first, with its where and
+// index, and the working step's feedback is not given as the reason.
+test('an open blocking question is never hidden by another reason: first in the reason, with where and index, beside a gate too', () => {
+  const f = fixture();
+  const waiting = 'Waiting on example-group/example-api !12: its pipeline failed (test), it needs 1 approval; sent to Build';
+  write(join(f.projects, 'p', 'sprints', 'sprint-1', 'sprint.json'), { number: 1, bugs: [], spikes: [], features: [
+    ticket('C-1', 'build', { 'ai-feedback-short': waiting, 'ai-feedback-long': `${waiting}.` }),
+    ticket('C-2', 'human-review', { 'ai-feedback-short': 'Ready for review' }),
+  ] });
+  for (const key of ['C-1', 'C-2']) write(join(f.projects, 'p', 'work', key, 'questions-and-answers.json'), { list: [
+    { 'asked-on-ticket': key, status: 'Answered', blocking: true, question: 'Earlier?' },
+    { 'asked-on-ticket': key, status: 'Asked', blocking: false, question: 'Assumed?' },
+    { 'asked-on-ticket': key, status: 'Asked', blocking: true, question: `Which rule for ${key}?` },
+  ] });
+  const out = cli(f, 'p');
+  assert.equal(out.status, 0, out.stderr);
+  const byKey = Object.fromEntries(JSON.parse(out.stdout).p.map(t => [t.key, t]));
+  assert.deepEqual(Object.keys(byKey).toSorted(), ['C-1', 'C-2']);
+  const c1 = byKey['C-1'];
+  assert.equal(c1.step, 'Build');
+  assert.deepEqual(c1.reason, { questions: [{ question: 'Which rule for C-1?', where: 'C-1', index: 2 }] },
+    'the working step\'s own feedback is not why it waits on the operator');
+  const c2 = byKey['C-2'];
+  assert.equal(Object.keys(c2.reason)[0], 'questions');
+  assert.deepEqual(c2.reason.questions, [{ question: 'Which rule for C-2?', where: 'C-2', index: 2 }]);
+  assert.equal(c2.reason.gate, 'Human Review');
+  assert.equal(c2.reason.short, 'Ready for review', 'at a gate the feedback stays');
+  assert.ok(c2.choices.length > 0);
+});

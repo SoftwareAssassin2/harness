@@ -7,6 +7,7 @@
 #   title_rule <format>                     # the format, as the prompts say it
 #   title_fits <format> <key> <title>       # whether <title>, its draft prefix left off, is in <format> for ticket <key>
 #   title_of <format> <key> <title> <issue-type> [<note>]   # the title merge-request:create opens one with (below)
+#   harness_commit_message <subject> [<body>]   # "chore: <subject>", a commit the harness makes on a ticket's branch (below)
 #
 # project.json's "merge-request-title" names it:
 #   "key-summary"  — the default, unset: `KEY: summary`
@@ -62,4 +63,20 @@ conventional_type() {
     task|sub-task|subtask|spike|chore) echo chore ;;
     *) echo feat ;;
   esac
+}
+
+# harness_commit_message <subject> [<body>] — the message of a commit the
+# harness itself makes on a ticket's branch (a base merged in, a numbered file
+# renamed, a step's leftovers, a merge request's first commit): a
+# conventional commit, "chore: <subject>", its subject cut to 80 characters
+# ("..." ending it), so a GitLab push rule on commit messages — e.g.
+# '^(build|chore|…|flow)(\([a-z0-9._/-]+\))?!?: .{1,80}' — lets it be pushed,
+# whatever the project's "merge-request-title". No scope: a ticket key or a
+# branch name has capitals, which a scope may not. <body>, when given, after
+# a blank line.
+harness_commit_message() {
+  local s="$1"
+  (( ${#s} <= 80 )) || s="${s:0:77}..."
+  printf 'chore: %s' "$s"
+  [[ -z "${2:-}" ]] || printf '\n\n%s' "$2"
 }

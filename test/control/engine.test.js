@@ -921,3 +921,26 @@ test('ASS-518 AC1: withoutNoOpRounds drops each rearm-after-push change alone â€
   const mixed = [...enter, rearm, back, ...noOp, change('check', 'ensure-auto-merge'), back, rearm, back];
   assert.equal(visitsInto(control.withoutNoOpRounds(mixed), 'ensure-auto-merge'), 2);
 });
+
+// ASS-523: a script step whose output says operator-needed, none of its own exits matching, goes to its engine's
+// Blocked for Human (OPERATOR_NEEDED_EXIT) â€” a project's own Release written before the named exit, say. An exit the
+// step names comes first; no blocked-for-human step, another kind of step, or output without it: null, as before.
+test('ASS-523: nextState takes the implied operator-needed exit to blocked-for-human only for a script step with no exit of its own matching', () => {
+  const steps = [
+    { id: 'check', action: { type: 'script', command: 'x' }, 'exit-events': [
+      { condition: { 'script-output': { 'needs-attention': true } }, 'move-to-state': 'act' },
+      { condition: { all: [{ 'script-output': { 'needs-attention': false } }, { 'script-output': { 'auto-merge': false } }] }, 'move-to-state': 'arm' }] },
+    { id: 'act', action: { type: 'prompt' } }, { id: 'arm', action: { type: 'script', command: 'y' } },
+    { id: 'blocked-for-human', 'is-done': true, action: { type: 'none' } },
+  ];
+  const eng = { steps }, check = steps[0];
+  const out = o => ({ exitCode: 0, scriptOutput: o });
+  const needed = { 'needs-attention': false, 'auto-merge': true, 'operator-needed': true, 'ai-feedback-short': 'Operator needed: MR 1' };
+  assert.deepEqual(nextState(check, eng, out(needed), []), { to: 'blocked-for-human', exit: control.OPERATOR_NEEDED_EXIT, reason: 'exit' });
+  assert.equal(nextState(check, eng, { exitCode: 1, scriptOutput: needed }, []), null, 'a failed script is no operator-needed');
+  assert.equal(nextState(check, eng, out({ ...needed, 'operator-needed': undefined }), []), null, 'no operator-needed: polled, as before');
+  assert.equal(nextState(check, eng, out({ ...needed, 'auto-merge': false }), [])?.to, 'arm', 'an exit of its own first');
+  assert.equal(nextState(check, { steps: steps.filter(s => s.id !== 'blocked-for-human') }, out(needed), []), null, 'no Blocked for Human to go to');
+  assert.equal(nextState({ ...check, action: { type: 'prompt' } }, eng, out(needed), []), null, 'a script step only');
+  assert.equal(nextState({ ...steps[3], action: { type: 'script', command: 'z' } }, eng, out(needed), []), null, 'never out of Blocked for Human itself');
+});

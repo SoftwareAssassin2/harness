@@ -279,11 +279,52 @@ test('ASS-180 AC5: the in-VM agent.sh forwards stdin for automated-tests:record 
   } finally { server.close(); }
 });
 
-test('ASS-180 AC5, ASS-182 AC1: the in-VM agent.sh takes_stdin lists exactly work:write, work:append, automated-tests:record, ticket:set-demo-plan and the three that once took a file (ticket:post-comment, ticket:set-acceptance-criteria, ticket:set-merge-request-plan), ASS-238\'s merge-request:update and :upload-image, and ASS-239\'s merge-request:reply', () => {
+test('ASS-180 AC5, ASS-182 AC1: the in-VM agent.sh takes_stdin lists exactly work:write, work:append, automated-tests:record, ticket:set-demo-plan and the three that once took a file (ticket:post-comment, ticket:set-acceptance-criteria, ticket:set-merge-request-plan), ASS-238\'s merge-request:update and :upload-image, ASS-239\'s merge-request:reply and db:query\'s SQL', () => {
   const script = readFileSync(CLIENT, 'utf8');
   const match = script.match(/takes_stdin\(\)[^\n]*case "\$1" in ([^)]+)\)/);
   assert.ok(match, 'takes_stdin case line not found');
-  assert.deepEqual(match[1].split('|').sort(), ['automated-tests:record', 'merge-request:reply', 'merge-request:update', 'merge-request:upload-image', 'ticket:post-comment', 'ticket:set-acceptance-criteria', 'ticket:set-demo-plan', 'ticket:set-merge-request-plan', 'work:add-screenshot', 'work:append', 'work:write']);
+  assert.deepEqual(match[1].split('|').sort(), ['automated-tests:record', 'merge-request:reply', 'merge-request:update', 'merge-request:upload-image', 'ticket:add-merge-request', 'ticket:post-comment', 'ticket:set-acceptance-criteria', 'ticket:set-demo-plan', 'ticket:set-merge-request-plan', 'work:add-screenshot', 'work:append', 'work:write', 'db:query'].sort());
+});
+
+// ticket:add-merge-request was on the allowlist with "stdin": [3] but missing from takes_stdin, so from a VM or
+// workstation its payload never left the machine and the command saw an empty one.
+test('every allowlisted command whose rule names a "stdin" argument is in the in-VM agent.sh takes_stdin', () => {
+  const allowlist = JSON.parse(readFileSync(join(ROOT, 'src', 'control', 'forwarder-allowlist.json'), 'utf8'));
+  const listed = readFileSync(CLIENT, 'utf8').match(/takes_stdin\(\)[^\n]*case "\$1" in ([^)]+)\)/)[1].split('|');
+  const needing = Object.entries(allowlist).filter(([, rule]) => rule?.stdin?.length).map(([command]) => command);
+  assert.ok(needing.includes('ticket:add-merge-request'));
+  for (const command of needing) assert.ok(listed.includes(command), `${command} takes stdin but the in-VM agent.sh does not forward it`);
+});
+
+test('ticket:add-merge-request from a VM: the in-VM agent.sh forwards its payload on stdin; an empty or non-JSON one is said to be so; a client that sends no stdin is refused, saying why', async () => {
+  const { server, env } = await served();
+  const piped = (input, ...args) => new Promise(resolve => {
+    const child = execFile(CLIENT, args, { env }, (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr }));
+    child.stdin.end(input);
+  });
+  const call = ['ticket:add-merge-request', 'p', 'ABC-3', 'A', '-'];
+  try {
+    const empty = await piped('', ...call);
+    assert.equal(empty.code, 1);
+    assert.match(empty.stderr, /ticket:add-merge-request: no payload read from stdin: nothing planned/);
+    assert.doesNotMatch(empty.stderr, /planned ids|must hold/);
+    const garbled = await piped('not json', ...call);
+    assert.equal(garbled.code, 1);
+    assert.match(garbled.stderr, /ticket:add-merge-request: the payload on stdin is not JSON/);
+    // A valid payload reaches the command whole: it is read and checked past its shape (p names no repositories).
+    const payload = { repository: 'https://gitlab.com/g/lib', contents: 'c', step: 'Generate Solution', why: 'w', 'needed-by': [] };
+    const valid = await piped(JSON.stringify(payload), ...call);
+    assert.equal(valid.code, 1);
+    assert.match(valid.stderr, /not one of p's repositories/);
+    // A path in place of "-" is refused by the host, saying the content goes on stdin.
+    const path = await piped('', 'ticket:add-merge-request', 'p', 'ABC-3', 'A', '/tmp/mr.json');
+    assert.equal(path.code, 77);
+    assert.match(path.stderr, /refused by the host: "\/tmp\/mr\.json" must be "-": the content goes on stdin/);
+    // An out-of-date client (no stdin sent for a command that takes it) is refused, not run on an empty payload.
+    const stale = await fetch(env.AGENT_FORWARDER_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: 's3cr3t-9f3c', argv: call }) });
+    assert.equal(stale.status, 403);
+    assert.match(JSON.parse((await stale.text()).trim()).refused, /^ticket:add-merge-request takes its content on stdin, but this machine's agent\.sh sent none: it is out of date/);
+  } finally { server.close(); }
 });
 
 // ASS-238: a VM agent reads and updates its merge requests through the host — merge-request:view, :update (the
@@ -369,7 +410,7 @@ test('ASS-298 AC2: a VM\'s work:write with a 5th argument — a path or "-" — 
 });
 
 // ASS-428: work:append, automated-tests:record, ticket:set-demo-plan and merge-request:create-fix took the same trailing file path, capped the same way.
-const CAPPED = { 'machine:restart-imminent': 0, 'work:write': 4, 'work:append': 4, 'automated-tests:record': 3, 'ticket:set-demo-plan': 3, 'merge-request:create-fix': 6, 'assignments:status-update': 2, 'agent-interaction:send-message': 3 };
+const CAPPED = { 'machine:restart-imminent': 0, 'work:write': 4, 'work:append': 4, 'automated-tests:record': 3, 'ticket:set-demo-plan': 3, 'merge-request:create-fix': 6, 'assignments:status-update': 2, 'agent-interaction:send-message': 3, 'db:query': 6 };
 test('ASS-298 AC2, ASS-428: the allowlist caps work:write at 4 arguments — { project: 0, ticket: 1, variation: 2, max-args: 4 } — and each other command with a trailing file path at its stdin form\'s count; no other rule carries max-args', () => {
   const allowlist = JSON.parse(readFileSync(join(ROOT, 'src', 'control', 'forwarder-allowlist.json'), 'utf8'));
   assert.deepEqual(allowlist['work:write'], { project: 0, ticket: 1, variation: 2, 'max-args': 4 });

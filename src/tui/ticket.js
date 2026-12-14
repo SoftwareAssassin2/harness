@@ -855,13 +855,15 @@ export const defaultTab = (gate, open, chat = true, blocked = false) => (blocked
 
 // needsYou(gate, open) — what the panel's Needs you says, by defaultTab's
 // rule, and the tab to do it on — its number among the `tabs` shown (gateTab:
-// the Blocked tab's while it shows the gate's choices, ASS-439); null when nothing waits.
+// the Blocked tab's while it shows the gate's choices, ASS-439); `open`
+// questions besides a gate follow it, never hidden by it; null when nothing waits.
 export function needsYou(gate, open, tabs = TABS) {
+  const questions = open ? `${open} open question${open === 1 ? '' : 's'} — tab ${tabNumber(tabs, 'questions')}` : null;
   if (gateWaits(gate)) {
     const what = gate.title ? 'Requirements changed' : gate.step.action?.type === 'human' ? gate.step.name : `Approve leaving ${gate.step.name}`;
-    return `${what} — tab ${tabNumber(tabs, gateTab(gate, tabs))}`;
+    return `${what} — tab ${tabNumber(tabs, gateTab(gate, tabs))}${questions ? ` · ${questions}` : ''}`;
   }
-  return open ? `${open} open question${open === 1 ? '' : 's'} — tab ${tabNumber(tabs, 'questions')}` : null;
+  return questions;
 }
 
 // tabBar(active, width, { gate, open }) — the top border of the tabs' box,

@@ -13,7 +13,7 @@
                 "prompt": "enrich-ac-grouped",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -48,7 +48,7 @@
                 "prompt": "root-cause-analysis-grouped",
                 "agent-count": 1,
                 "run-in-dev-container": true,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -101,7 +101,7 @@
                 "prompt": "review-root-cause-analysis-grouped",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-sonnet-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -150,7 +150,7 @@
                 "prompt": "write-execution-plan-grouped",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -203,7 +203,7 @@
                 "prompt": "write-test-plan-grouped",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -256,7 +256,7 @@
                 "prompt": "enrich-automated-test-data-grouped",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-opus-5-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {
@@ -285,7 +285,7 @@
                 "prompt": "review-plan-grouped",
                 "agent-count": 1,
                 "run-in-dev-container": false,
-                "model": "claude-sonnet-5"
+                "model": "claude-sonnet-5-5"
             },
             "exit-events": [
                 {

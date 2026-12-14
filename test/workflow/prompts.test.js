@@ -90,7 +90,10 @@ test('ASS-337 AC1, AC2, AC3: generate-automated-tests-grouped checks each entry\
   const rule = grouped.split(/(?<=\.) /).find(s => /ci-only/i.test(s));
   assert.ok(rule, 'AC1: a sentence names the CI-only rule');
   assert.match(rule, /`run` cannot execute in this VM/);
-  assert.match(rule, /missing toolchain, outside credential, image not on the mirror/);
+  assert.match(rule, /even the repository's own way \(an outside credential, an image not on the mirror\)/);
+  assert.match(rule, /naming the command you ran and how it failed/);
+  assert.doesNotMatch(rule, /missing toolchain/, 'a missing binary is no reason for CI-only');
+  assert.match(grouped, /A server binary or tool missing from the VM \(Postgres, pg_prove\) is no such reason: the VM runs database and integration suites through Docker Compose/);
   assert.match(rule, /author it on the branch/);
   assert.match(rule, /omit it from automated-tests-\{variation\}\.json/);
   assert.match(grouped, /check its run command actually runs here in the VM, not only its list/, 'AC2');

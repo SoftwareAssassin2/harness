@@ -45,6 +45,15 @@ test('limaHome: without HARNESS_LOCAL_FILE, harness.local.json is the one beside
   assert.equal(limaHome({ HARNESS_FILE: file, HOME: '/home/me' }), '/local');
 });
 
+test('limaHome: a lima-home written with a leading ~ is under HOME, as lima-home.bash reads it', () => {
+  assert.equal(limaHome({ HARNESS_FILE: harness({ 'lima-home': '~/vms' }), HARNESS_LOCAL_FILE: none, HOME: '/home/me' }), '/home/me/vms');
+  assert.equal(limaHome({ HARNESS_FILE: harness({}), HARNESS_LOCAL_FILE: harness({ 'lima-home': '~' }, 'harness.local.json'), HOME: '/home/me' }), '/home/me');
+});
+
+test('control hands every command and agent it runs LIMA_HOME as resolved (limaEnv on its context\'s env), so an agent\'s own limactl finds the VMs', () => {
+  assert.match(readFileSync(join(ROOT, 'src', 'control', 'main.js'), 'utf8'), /createContext\(\{ root: ROOT, env: limaEnv\(/);
+});
+
 test('limaEnv sets LIMA_HOME from the same resolution, and keeps one already set', () => {
   const file = harness({ 'lima-home': '/vms' });
   assert.equal(limaEnv({ HARNESS_FILE: file, HOME: '/home/me' }).LIMA_HOME, '/vms');

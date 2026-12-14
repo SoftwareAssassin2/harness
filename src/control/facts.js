@@ -131,6 +131,10 @@ function analysisOf(run, transient, harness, project) {
       ...(a['numbered-file-taken'] ? [`Numbered file taken: ${a['numbered-file-taken']}`] : []),
       ...(a['failing-job'] ? [`Failing check: ${a['failing-repository'] ?? '?'} job ${a['failing-job']}${a['failing-assertion'] ? ` — ${a['failing-assertion']}` : ''}`] : []),
       ...(evidence.length ? ['Evidence:', ...evidence.map(e => `- ${e}`)] : ['Evidence: none recorded']),
+      // QA's own status and comment, when QA sent it back (ticket:qa-feedback), never only Blocked's On Hold.
+      ...(a['qa-status'] ? [`QA: moved it off In Testing to ${a['qa-status']}${a['qa-comment'] ? `, saying:\n${String(a['qa-comment']).split('\n').map(l => `    ${l}`).join('\n')}` : ', with no comment'}`] : []),
+      // Check First's re-run of the failing check (ticket:recheck-block): its command, exit and last lines, the failure itself.
+      ...(a.recheck?.command && a.recheck.exit !== 0 ? [`Check First re-ran \`${a.recheck.command}\`${a.recheck.at ? ` (${a.recheck.at})` : ''}: exit ${a.recheck.exit}${a.recheck.output ? `, its last lines:\n${String(a.recheck.output).split('\n').map(l => `    ${l}`).join('\n')}` : ''}`] : []),
       `Blocks: ${blocks(a['blocks-tickets']) || 'no ticket shown to be blocked'}`,
       `Needs the operator: ${a['needs-human'] ? `yes — ${a['human-action']}` : 'no'}`,
       `Fixing it interrupts agent work: ${a['must-interrupt-work'] ? 'yes' : 'no'}`,
@@ -191,11 +195,48 @@ export function ticketFacts(ctx, project, ticket, variation, since, vm, evaluati
       let argv;
       try { argv = fillArgs(command, ticketValues(project, ticket, variation)); } catch (error) { ctx.log('facts', `${ticket.key} ${variation.name}: ${error.message}`); return false; }
       if (checks.pending) return false;   // ASS-493: held by an earlier check; this one is asked once that has answered
-      const ok = askCheck(ctx, checks.evaluation, argv, vm, `${ticket.key} ${variation.name}`);
+      // An agent's turn's exit checks (finish.js: its evaluation turn/…) keep their failures — a step's polled waits,
+      // asked every tick, do not: their failure is the wait itself.
+      const keep = sprintTicket(project, ticket) && String(checks.evaluation).startsWith('turn/');
+      const ok = askCheck(ctx, checks.evaluation, argv, vm, `${ticket.key} ${variation.name}`, keep ? failure => keepCheckFailure(ctx, project, ticket, variation, argv, failure) : undefined);
       if (ok === undefined) checks.pending = true;
       return ok === true;
     },
   };
+}
+
+// sprintTicket(project, ticket) — the ticket is one of the project's sprint tickets (not its backlog's).
+const sprintTicket = (project, ticket) => (project.tickets ?? []).some(t => t.key === ticket.key);
+
+// keepCheckFailure(ctx, project, ticket, variation, argv, { exit, output }) —
+// a script-succeeds check of the variation's exits that failed (cli.js
+// scriptSucceeds), kept on it as check-failures { "<command>": { exit,
+// output (its last lines), at } } (ticket:record-output, merged by command):
+// control ran it and kept only its no, so a step that loops on it (Generate
+// Automated Tests on automated-tests:verify-exist-and-runnable) left no
+// trace of why. Blocked's prompts are given it (blockHistory, checkFailures).
+// The same failure again (command, exit and output) is not written again.
+function keepCheckFailure(ctx, project, ticket, variation, argv, { exit, output } = {}) {
+  const command = argv.join(' '), text = String(output ?? '').split('\n').slice(-30).map(l => l.slice(0, 300)).join('\n');
+  const seen = (ctx.memory ??= {}).checkFailures ??= new Map(), key = `${project.id}/${ticket.key}/${variation.name}/${command}`, said = `${exit}\n${text}`;
+  const kept = variation['check-failures']?.[command], last = seen.get(key) ?? (kept ? `${kept.exit}\n${kept.output}` : undefined);
+  seen.set(key, said);
+  if (last === said) return;
+  const at = (ctx.now?.() ?? new Date()).toISOString();
+  Promise.resolve(ctx.cli?.(['ticket:record-output', project.id, ticket.key, variation.name, 'check-failures', JSON.stringify({ [command]: { exit, output: text, at } })]))
+    .catch(error => ctx.log?.('error', `${ticket.key} ${variation.name}: keeping the failure of ${command}: ${error.message}`));
+}
+
+// checkFailures(variation, before) — check-failures (keepCheckFailure) kept
+// before `before` (an ISO time: the latest entry into Blocked), newest first,
+// at most 3, said for Blocked's prompts; '' when none.
+export function checkFailures(variation, before) {
+  const kept = Object.entries(variation?.['check-failures'] ?? {})
+    .filter(([command, f]) => command !== 'timestamp' && f && typeof f === 'object' && (!before || !(Date.parse(f.at) > Date.parse(before))))
+    .sort((a, b) => String(b[1].at).localeCompare(String(a[1].at))).slice(0, 3);
+  if (!kept.length) return '';
+  return ['Exit checks that failed before this block (control ran them; their output, never shown to an agent before):',
+    ...kept.map(([command, f]) => `- ${f.at ?? '?'}: \`${command}\` exit ${f.exit ?? '?'}${f.output ? `, its last lines:\n${String(f.output).split('\n').map(l => `    ${l}`).join('\n')}` : ', no output'}`)].join('\n');
 }
 
 // sandboxRefusedFeedback(output) — ASS-428 AC4: a confined host agent whose
@@ -240,6 +281,8 @@ const ENDED = {
     : b['own-branch-fix'] === true && b['own-branch-source'] === 'behind-base' ? `its branch brought up to date with its base (${(b['caught-up'] ?? []).map(c => `${c.repository} ${c.branch}: ${c.status}`).join(', ') || '?'}), the blocked check re-run`
     : b['own-branch-fix'] === true && b['own-branch-source'] === 'numbered-file' ? `its numbered file renamed, its number taken (${(b.renumbered ?? []).map(r => `${r.file} → ${r['rename-to']}`).join(', ') || '?'}), the blocked check re-run`
     : b['own-branch-fix'] === true && b['own-branch-source'] === 'behind-base-conflict' ? `its base could not be brought in mechanically (${(b['caught-up'] ?? []).filter(c => c.status === 'conflict' || c.status === 'not-mechanical').map(c => `${c.repository} ${c.branch}`).join(', ') || 'a rename'}): sent back to do it, at ${b['resume-at'] ?? 'the step it blocked at'}`
+    // QA sent it back (ticket:qa-feedback): its failed acceptance criteria or tests, sent back to build.
+    : b['own-branch-fix'] === true && b['own-branch-source'] === 'qa' ? `QA sent it back (${b['qa-status'] ?? '?'}: ${String(b['qa-comment'] ?? '').split('\n')[0].slice(0, 120) || 'no comment'}): sent back to fix it, at ${b['resume-at'] ?? 'the step it blocked at'}`
     : b['own-branch-fix'] === true && b['own-branch-source'] === 'missing-change' ? `its own work lacked a change (${b['missing-change'] ?? '?'}): sent back to make it, at ${b['resume-at'] ?? 'the step it blocked at'}`
     : b['own-branch-fix'] === true ? `the failure was in its own branch (${b['failing-file'] ?? '?'}): sent back to fix it there, at ${b['resume-at'] ?? 'the step it blocked at'}` : b.remediated ? `repaired in place (${b['ai-feedback-short'] ?? 'no note'})` : b.key ? `fix ticket ${b.key} landed` : 'left Blocked'}, resumed — blocked again`,
   retry: b => `fix ticket ${b.key ?? '?'} closed unmerged`,
@@ -247,17 +290,23 @@ const ENDED = {
 };
 // loopWords(loop) — ASS-474: a kept block's loop (ticket:recheck-block), said in a sentence; '' for none.
 const loopWords = loop => (loop && typeof loop === 'object' ? ` A loop: ${loop['ran-out'] ?? '?'} ran out of visits${loop['failing-step'] ? `, ${loop['failing-step']} sending it back each time` : ''}.` : '');
+// A variation at Blocked also has the exit checks that failed before this
+// block said (checkFailures: what control ran and kept only the no of), after
+// the earlier blocks, kept or not.
 export function blockHistory(variation) {
   const changes = variation?.['state-changes'] ?? [];
   const entries = changes.flatMap((c, i) => (!c['sub-state-change'] && c['to-state'] === 'blocked' && c['from-state'] !== 'blocked' ? [cameFrom({ 'state-changes': changes.slice(0, i + 1) }, 'blocked') ?? '?'] : []));
   const kept = (variation?.blocks ?? []).filter(b => b && typeof b === 'object');
-  if (!kept.length) return '';
+  const entered = changes.findLast(c => !c['sub-state-change'] && c['to-state'] === 'blocked' && c['from-state'] !== 'blocked')?.timestamp;
+  const checks = variation?.['harness-status']?.state === 'blocked' ? checkFailures(variation, entered) : '';
+  if (!kept.length) return checks;
   const counts = Object.entries(Object.groupBy(entries, e => e)).map(([at, list]) => `${list.length} at ${at}${list.length > 1 ? ' — the same step again and again' : ''}`);
   return [
     'Earlier blocks of this ticket (oldest first). Learn from them: a fix that did not hold at a step was not the real fix — find the deeper cause; never repeat what already failed.',
     `Entered Blocked ${entries.length} time${entries.length === 1 ? '' : 's'} (this stay included): ${counts.join('; ') || 'not recorded'}.`,
     // ASS-474: a block that was a loop which ran out of visits (Check First's loop) names it.
     ...kept.map(b => `- ${b.timestamp ?? '?'}, from ${b['came-from'] ?? '?'}: ${b.summary ?? 'no analysis'}.${loopWords(b.loop)}${b['root-cause'] ? ` Cause: ${b['root-cause']}.` : ''}${b.issue ? ` Issue: ${b.issue} — ${b.reasoning ?? ''}.` : ''} Ended: ${(ENDED[b['ended-at']] ?? (() => b['ended-at'] ?? '?'))(b)}.`),
+    ...(checks ? ['', checks] : []),
   ].join('\n');
 }
 

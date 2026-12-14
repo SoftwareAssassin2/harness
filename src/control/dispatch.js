@@ -21,6 +21,7 @@ import { accountOf, kindOfAccount } from '../agents/account.js';
 import { sessionDir } from '../agents/session.js';
 import { found, contextOf, ticketPath, isPaused, levelChanges, moveTicket, moveRun, mayMove, firstStepId, backgroundProject, weeklyLimit } from './moves.js';
 import { problemOf, ticketOf, blockHistory, questionsOf } from './facts.js';
+import { sentBackText } from './sent-back.js';
 import { failed, waiting, held, ticketKey, runKey } from './backoff.js';
 import { runsInVm, vmOf } from './vm.js';
 import { machineOf, machinePaths, onWorkstation, remoteName } from './machine.js';
@@ -31,6 +32,7 @@ import { stepWaits, dispatching } from './workstation-steps.js';
 import { repositoryName, nextRepository, visitOf } from './repositories.js';
 import { overSpent, runningOn } from './spend.js';
 import { credentialsHeld } from './credentials.js';
+import { productionQuery, productionQueryWhere } from './production-query.js';
 
 const PHASE = 'dispatch';
 // ASS-496: each agent.sh call dispatch awaits, and claude auth status, timed (ctx.timed, ASS-490) as the sub-routine
@@ -160,17 +162,30 @@ export function withSandboxRefused(schema) {
 // goes through agent.sh, the content on stdin), and agent.sh, on the VM's PATH,
 // runs harness commands on the Mac for this ticket variation alone, and
 // (ASS-238) the forge token there is for git and package installs only,
-// merge requests read and edited through agent.sh merge-request:*; last,
-// project.json's "vm-full-checks", how to run the full checks there (ASS-229),
-// when it has one. Throws when the project declares no such repository.
+// merge requests read and edited through agent.sh merge-request:*; then that
+// it can run the whole software suite, and runs what the ticket needs
+// (WHOLE_SUITE); then project.json's "vm-full-checks", how to run the full
+// checks there (ASS-229), when it has one; last, when it configures
+// production-query, that it queries production data itself with db:query
+// (productionQueryLine). Throws when the project declares no such repository.
 // ASS-435: on a GCP workstation (`vm` a workstation's machine) the same, its
 // paths its shared root's (ASS-468; machine.js machinePaths: <folder>/repos/,
 // <folder>/ticket, the ticket's read-only copy) and the agent told it is on
 // the workstation, in that folder.
 const repoName = r => repositoryName(r.url);
+// WHOLE_SUITE(machine) — the line every agent in a VM, workstation or cloud VM
+// is given: it can run the whole software suite, database and integration
+// suites included, through Docker Compose, so a missing server binary is no
+// reason to call a test CI-only (agents did, and the suite failed only in the
+// merge request's pipeline); and it runs what the ticket needs, not what it doesn't.
+export const WHOLE_SUITE = machine => `This ${machine} can run the whole software suite: every repository's builds and tests, database and integration suites included, through Docker and Docker Compose, with the repositories' images at hand. A server binary or tool missing here (Postgres, pg_prove) does not mean a suite can't run: run it the repository's own way — its Makefile, compose files and scripts, as its CLAUDE.md or AGENTS.md says. Never call a test CI-only or not runnable here without having tried that; if it truly can't run, say exactly what you ran and how it failed. Some suites (ingestion, full database suites, long end-to-end runs) take a long time and much compute: run every suite that covers the code the ticket changes or that your step needs, and none it doesn't. If it's needed, run it; if it's not, don't.`;
+// productionQueryLine(project) — for a project whose project.json configures production-query (production-query.js),
+// the line saying agents query production data themselves with db:query, on the Mac; null otherwise, so other
+// projects' {where} is unchanged.
+const productionQueryLine = project => { const config = productionQuery(project.json); return config ? productionQueryWhere(config, project.id) : null; };
 export function vmWhereText(project, vm, repository) {
   const all = project.json.repositories ?? [], { repos: REPOS, ticket: TICKET_FOLDER, kind, where } = machinePaths(vm);
-  const ticket = [`The ticket's folder is ${TICKET_FOLDER}, read-only: read the ticket's files there; write them only through agent.sh, the content on stdin. agent.sh, on your PATH, runs the harness commands you are given, for this ticket and variation only. The forge token in your environment is for git and package installs only. Read and update merge requests only through agent.sh merge-request:view, merge-request:update, merge-request:upload-image, merge-request:reply and merge-request:resolve; never call a forge or Jira API yourself. Run every other command here, ${kind === 'VM' ? 'in the VM' : 'on the workstation, in this folder'}.`, project.json['vm-full-checks']].filter(Boolean);
+  const ticket = [`The ticket's folder is ${TICKET_FOLDER}, read-only: read the ticket's files there; write them only through agent.sh, the content on stdin. agent.sh, on your PATH, runs the harness commands you are given, for this ticket and variation only. The forge token in your environment is for git and package installs only. Read and update merge requests only through agent.sh merge-request:view, merge-request:update, merge-request:upload-image, merge-request:reply and merge-request:resolve; never call a forge or Jira API yourself. Run every other command here, ${kind === 'VM' ? 'in the VM' : 'on the workstation, in this folder'}.`, WHOLE_SUITE(kind === 'VM' ? 'VM' : 'machine'), project.json['vm-full-checks'], productionQueryLine(project)].filter(Boolean);
   if (repository) {
     const r = all.find(x => repoName(x) === repository);
     if (!r) throw new Error(`${project.id} declares no repository ${repository} (project.json repositories)`);
@@ -359,7 +374,7 @@ async function memoryFor(ctx, project, vm, dir) {
   return undefined;
 }
 
-async function startFor(ctx, state, project, record, account, vm, repository, step, payment = null) {
+async function startFor(ctx, state, project, record, account, vm, repository, step, payment = null, extra = []) {
   const name = record['agent-name'];
   const { variation } = found(state, record);
   const container = record['working-in-dev-container'] === true ? project.json['dev-container'] : undefined;
@@ -381,7 +396,7 @@ async function startFor(ctx, state, project, record, account, vm, repository, st
   // On a workstation (ASS-435) the ticket's read-only copy, brought up to date first (AC4), and the setup's agent.sh.
   const vmArgs = vm ? [`ticket-folder=${machinePaths(vm).ticket}`, 'agent-sh=agent.sh'] : [];
   if (onWorkstation(vm)) await syncTicketCopy(remoteName(vm), ticketFolderOf(ctx, vm), { env: ctx.env });   // ASS-481: a cloud VM's too
-  await cli(ctx, ['agent:dispatch', name, `folder=${folder}`, `where=${vm ? vmWhereText(project, vm, repository) : confined ? confinedWhereText(folder, codeAt, join(ctx.root, 'agent.sh')) : whereText(ctx, folder, container, containerFolder, repository)}`, `project-code-folder=${codeFolder(project, vm, codeAt, repository)}`, ...vmArgs, ...aboutArgs]);
+  await cli(ctx, ['agent:dispatch', name, `folder=${folder}`, `where=${vm ? vmWhereText(project, vm, repository) : confined ? confinedWhereText(folder, codeAt, join(ctx.root, 'agent.sh')) : whereText(ctx, folder, container, containerFolder, repository)}`, `project-code-folder=${codeFolder(project, vm, codeAt, repository)}`, ...vmArgs, ...aboutArgs, ...extra]);
   const live = { name, project: project.id, record, repository, startedAt: ctx.now(), result: null, exited: null, cost: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }, sessionRecorded: false, rateLimit: null, pending: null, pendingThisTurn: false,
     vm: vm ?? null, payment, kind: payment ? (payment === 'api' ? 'anthropic' : 'claude') : vm ? credentialKindOf(ctx, project.id, vm) : kindOfAccount(account) };
   live.agent = startAgent({
@@ -666,7 +681,8 @@ export async function dispatch(ctx, state) {
       const vm = vmFor(state, project, step, context.workItem, context.variation);
       await takeWorkspace(ctx, step, project, context.workItem, context.variation);
       const { records, account } = await create(ctx, project, pays.payment, [run.project, run['state-engine'], run.state, step.action.prompt, String(count), String(inContainer(step, project)), ticket ?? '-', (ticket === context.workItem && !elsewhere ? context.variation : undefined) ?? '-', run.id, problemOf(run, state.transient, { harness: state.harness, project: ticketProjectOf(state, run.id) ?? run.project, history: blockHistory(found(state, { project: run.project, 'work-item': context.workItem, variation: context.variation }).variation) })], step, state.harness);
-      for (const record of records) await startFor(ctx, state, project, record, account, vm, where?.repository, step, pays.payment);
+      const extra = sentBackArgs(ctx, run, step, context);
+      for (const record of records) await startFor(ctx, state, project, record, account, vm, where?.repository, step, pays.payment, extra);
     })).finally(done);
     state = ctx.load();
   }
@@ -728,6 +744,24 @@ export async function dispatch(ctx, state) {
       })).finally(done);
       state = ctx.load();
     }
+  }
+}
+
+// sentBackArgs(ctx, run, step, context) — agent:dispatch's sent-back=<text>
+// for a run's Generate Solution (grouped-build, v2-build: a step
+// generate-solution running generate-solution-grouped): who sent it back
+// and the failure, read from the ticket's work folder (sent-back.js
+// sentBackText), so a send-back is never taken for "already done"; none —
+// agent:dispatch then fills {sent-back} empty — on a first entry, another
+// step, or one whose text could not be made.
+export function sentBackArgs(ctx, run, step, context) {
+  if (step?.id !== 'generate-solution' || step.action?.prompt !== 'generate-solution-grouped' || !context?.workItem || !context.variation) return [];
+  try {
+    const text = sentBackText(join(ctx.paths.projects, run.project, 'work', context.workItem), context.variation, run['state-changes'] ?? []);
+    return text ? [`sent-back=${text}`] : [];
+  } catch (error) {
+    ctx.log(PHASE, `${context.workItem} ${context.variation}: why Generate Solution was sent back could not be read: ${error.message}`);
+    return [];
   }
 }
 

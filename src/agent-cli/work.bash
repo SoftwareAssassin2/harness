@@ -30,8 +30,11 @@ work_projects="${PROJECTS_DIR:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.
 # plan-objections-<V>.md is plan:record-objections', every review that rejected the plan (ASS-399).
 # ticket-<V>.json is agent:dispatch's ticket.json for that variation; variation-brief-<V>.md the operator's brief for it,
 # ticket:add-variation's (ASS-499).
+# solution-heads-<V>.json is merge-request:solution-heads', the heads Generate Solution's no-op send-back guard compares.
+# db-queries-<V>.md is db:query's audit log of every production query run or refused for the variation.
 WORK_MANAGED=(ticket.json 'ticket-*.json' 'variation-brief-*' '*.lock' acceptance-criteria.json questions-and-answers.json requirements-history.jsonl
-  'demo-plan-*' 'automated-tests-*' 'automated-test-results-*' jira-comments.json collaboration.json 'operator-review*' 'ci-checks-*' 'numbered-files-check-*' split-proposal.json 'plan-objections-*')
+  'demo-plan-*' 'automated-tests-*' 'automated-test-results-*' jira-comments.json collaboration.json 'operator-review*' 'ci-checks-*' 'numbered-files-check-*' split-proposal.json 'plan-objections-*'
+  'solution-heads-*' 'db-queries-*')
 
 # work_path <command> <project> <ticket-key> <variation|-> <file-name> — the
 # file's absolute path, by its exact name (no <name>-<variation> suffixing),

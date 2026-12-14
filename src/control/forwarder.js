@@ -148,7 +148,10 @@ export function startForwarder({ root, env = process.env, port, log = () => {} }
       const argv = Array.isArray(call.argv) ? call.argv.map(String) : [];
       const stdin = call.stdin === undefined ? null : typeof call.stdin === 'string' ? Buffer.from(call.stdin, 'base64') : undefined;
       const assigned = readJson(assignmentsFile, {}).assignments ?? [];
-      const a = stdin === undefined ? { refuse: 'stdin is not base64 text' } : stdin?.length > STDIN_CAP ? { refuse: 'stdin is over 1 MB' } : authorize(readJson(tokensFile, {}), assigned, call.token, argv, binding => isFastTracked(projects, binding));
+      let a = stdin === undefined ? { refuse: 'stdin is not base64 text' } : stdin?.length > STDIN_CAP ? { refuse: 'stdin is over 1 MB' } : authorize(readJson(tokensFile, {}), assigned, call.token, argv, binding => isFastTracked(projects, binding));
+      // A command whose content goes on stdin ("-") called by a client that sent none — an in-VM agent.sh whose
+      // takes_stdin lacks it — would run on an empty payload and fail misleadingly; refuse it, saying why.
+      if (!a.refuse && stdin === null && ALLOW[argv[0]]?.stdin?.length) a = { vm: a.vm, refuse: `${argv[0]} takes its content on stdin, but this machine's agent.sh sent none: it is out of date (vm:start installs the current one in a VM, workstation:setup on a workstation or cloud VM)` };
       if (a.refuse) {
         log('forwarder', `REFUSE ${a.vm ?? 'unknown'} ${JSON.stringify(argv)}: ${a.refuse}`);
         res.writeHead(403, { 'content-type': 'application/x-ndjson' }).end(`${JSON.stringify({ refused: a.refuse })}\n`);

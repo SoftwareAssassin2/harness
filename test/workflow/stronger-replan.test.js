@@ -57,7 +57,7 @@ test('ASS-399: grouped-plan validates, its new steps on the host but the stronge
   const plain = stepOf(PLAN, 'write-execution-plan'), stronger = stepOf(PLAN, 'write-execution-plan-stronger');
   assert.deepEqual(stronger.action, { ...plain.action, model: 'stronger' });
   assert.deepEqual([stronger['run-location'], stronger['is-planning-stage'], stronger['max-visits'], stronger['on-max-visits']], ['vm', true, 2, 'blocked']);
-  assert.equal(plain.action.model, 'claude-opus-5-5', 'every other step runs on the model it names (ASS-452)');
+  assert.equal(plain.action.model, 'claude-sonnet-5-5', 'every other step runs on the model it names (ASS-452)');
   for (const id of ['record-plan-objections', 'record-objections-for-stronger-plan', 'ask-operator-about-plan', 'awaiting-plan-answer']) {
     assert.equal(stepOf(PLAN, id)['run-location'], undefined, id);
     assert.equal(stepOf(PLAN, id)['is-planning-stage'], true, id);
@@ -85,9 +85,9 @@ test('ASS-399 AC1: the stronger re-plan runs on harness.json\'s stronger-model, 
   const claude = models => ({ 'agentic-command-line-interfaces': [{ name: 'codex', models: ['gpt-x'] }, { name: 'claude', models }] });
   assert.equal(modelFor(step, claude(['claude-opus-5-5', 'claude-sonnet-5'])), 'claude-opus-5-5');
   assert.equal(modelFor(step, { ...claude(['claude-opus-5-5', 'claude-sonnet-5']), 'stronger-model': 'claude-opus-5' }), 'claude-opus-5');
-  assert.equal(modelFor(step, JSON.parse(readFileSync(join(ROOT, 'data', 'harness.json'), 'utf8'))), 'claude-opus-5-5');
+  assert.equal(modelFor(step, JSON.parse(readFileSync(join(ROOT, 'data', 'harness.json'), 'utf8'))), 'claude-sonnet-5-5');
   assert.equal(modelFor(step, {}), undefined);
-  assert.equal(modelFor(stepOf(PLAN, 'write-execution-plan'), claude(['claude-opus-5-5'])), 'claude-opus-5-5');
+  assert.equal(modelFor(stepOf(PLAN, 'write-execution-plan'), claude(['claude-opus-5-5'])), 'claude-sonnet-5-5');
   assert.equal(modelFor({ action: { type: 'prompt', prompt: 'write-execution-plan-grouped' } }, claude(['claude-opus-5-5'])), undefined);
 });
 

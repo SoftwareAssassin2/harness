@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, existsSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { worksOnCode, confinedWhereText, vmWhereText } from '../../src/control/dispatch.js';
+import { worksOnCode, confinedWhereText, vmWhereText, WHOLE_SUITE } from '../../src/control/dispatch.js';
 import { runsInVm } from '../../src/control/vm.js';
 import { hostAgentSettings } from '../../src/agents/confinement.js';
 import { editAllowed, bashWriteAllowed, runsUnsandboxed } from '../support/claude-rules.js';
@@ -96,8 +96,27 @@ test('ASS-229 AC2: vmWhereText adds project.json\'s vm-full-checks line to {wher
   for (const repository of [undefined, 'app']) {
     const lines = vmWhereText({ id: 'p', json: { repositories, 'vm-full-checks': line } }, 'abc-3-a', repository).split('\n');
     assert.equal(lines.at(-1), line, repository);
-    assert.match(vmWhereText({ id: 'p', json: { repositories } }, 'abc-3-a', repository).split('\n').at(-1), /^The ticket's folder is .* Run every other command here, in the VM\.$/, repository);
+    assert.match(vmWhereText({ id: 'p', json: { repositories } }, 'abc-3-a', repository).split('\n').at(-2), /^The ticket's folder is .* Run every other command here, in the VM\.$/, repository);
   }
+});
+
+// Agents in a VM called a database suite CI-only because no Postgres binary was installed, though the repository's
+// Docker Compose target ran it there, and it failed only in the merge request's pipeline: every agent in a VM,
+// workstation or cloud VM is told it can run the whole suite, the repository's own way, and runs what the ticket needs.
+test('vmWhereText tells every machine agent it can run the whole software suite through Docker Compose, never to call a test CI-only untried, and to run what the ticket needs and nothing it doesn\'t', () => {
+  const repositories = [{ url: 'https://github.com/o/app', description: 'The app.' }];
+  const line = 'Full checks: bash scripts/validate.sh in the repository.';
+  for (const repository of [undefined, 'app']) {
+    const lines = vmWhereText({ id: 'p', json: { repositories, 'vm-full-checks': line } }, 'abc-3-a', repository).split('\n');
+    assert.equal(lines.at(-2), WHOLE_SUITE('VM'), repository);
+    assert.equal(lines.at(-1), line, 'the project\'s own vm-full-checks stays last');
+  }
+  const text = WHOLE_SUITE('VM');
+  assert.match(text, /^This VM can run the whole software suite: every repository's builds and tests, database and integration suites included, through Docker and Docker Compose/);
+  assert.match(text, /A server binary or tool missing here \(Postgres, pg_prove\) does not mean a suite can't run: run it the repository's own way/);
+  assert.match(text, /Never call a test CI-only or not runnable here without having tried that; if it truly can't run, say exactly what you ran and how it failed\./);
+  assert.match(text, /run every suite that covers the code the ticket changes or that your step needs, and none it doesn't\. If it's needed, run it; if it's not, don't\.$/);
+  assert.match(WHOLE_SUITE('machine'), /^This machine can run the whole software suite/);
 });
 
 // ASS-238 AC3: the forge token in a VM is for git and package installs only; every VM agent is told so, and to read

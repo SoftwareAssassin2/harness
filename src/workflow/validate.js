@@ -8,7 +8,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { repositoryName, EACH } from '../control/repositories.js';
-import { stepOf } from '../control/engine.js';
+import { stepOf, statusExit } from '../control/engine.js';
 import { dataDir } from '../data-folder.js';
 import { withoutObsolete } from './obsolete.js';
 
@@ -120,6 +120,15 @@ export function validateStateEngine(engine, root, name, own) {
     // is-qa (ASS-401): a variation whose status chain is at the step is in QA — the sprint grid's purple
     // "in progress ↓ · ↑ in QA" line (sprint.js boundaries) goes under its rows. Any step; true or false.
     if (s['is-qa'] !== undefined && typeof s['is-qa'] !== 'boolean') errors.push(`${at} is-qa "${s['is-qa']}" is not true or false`);
+    // qa-passed-statuses: the ticket-system statuses QA sets on passing a ticket before Done (In Acceptance), which
+    // the QA step waits on (engine.js qaPassedStatuses; an is-qa step without the list has In Acceptance). A list of
+    // status names, on an is-qa step; none of them may be a status its exits leave on, or it would not wait on it.
+    if (s['qa-passed-statuses'] !== undefined) {
+      const passed = s['qa-passed-statuses'];
+      if (!Array.isArray(passed) || passed.some(p => typeof p !== 'string' || p.trim() === '')) errors.push(`${at} qa-passed-statuses is not a list of status names`);
+      else if (s['is-qa'] !== true) errors.push(`${at} has qa-passed-statuses but is no is-qa step`);
+      else for (const p of passed) if ((s['exit-events'] ?? []).some(e => statusExit(e.condition, p))) errors.push(`${at} has qa-passed-statuses "${p}", but an exit leaves on it`);
+    }
     // merges-awaited (ASS-365): while a variation's status chain is at the step, control has Build's Await Sequential
     // Merge merge the merge requests it waits on (engine.js mergesAwaited) — the flag says so, never the step's id or name.
     // It must be true or false. Set on a state-engine step whose sub-engine can end at blocked-for-human (grouped-build,

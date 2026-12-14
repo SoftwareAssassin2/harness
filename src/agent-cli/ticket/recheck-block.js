@@ -40,7 +40,12 @@
 // the run started (its entry, from-state null), as the run's own
 // state-changes count its visits (control's runTransient, ASS-66). `check`
 // is the failing step's own check, chosen as above ({ at, engine, step,
-// command, argv }, or { at, why } when it is none to re-run). A block at the
+// command, argv }, or { at, why } when it is none to re-run) — or, when the
+// failing step is an agent's whose exits ask one script-succeeds check
+// (Generate Automated Tests sending itself back while
+// automated-tests:verify-exist-and-runnable fails), that check: control ran
+// it and kept only its yes or no, so its re-run here is the first time its
+// error reaches the change log and Troubleshoot. A block at the
 // top level (no sub-engine) is never read as a loop here.
 import { readFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
@@ -60,12 +65,28 @@ function engines(files = []) {
 const stepOf = (engine, id) => (engine?.steps ?? []).find(s => s.id === id);
 const quarantine = (engine, id) => { const s = stepOf(engine, id); return s != null && (s.sequence === 0 || s['is-blocked-state'] === true || s['follow-return-to-state'] === true); };
 
-// checkOf(all, engineName, id, at, values) — the step's command to re-run as a check, { at, engine, step, command, argv }, or { at, why } when it is none.
-function checkOf(all, engineName, id, at, values) {
+// exitChecks(step) — the distinct `script-succeeds` commands its exit conditions ask, at any depth (all, any, not).
+function exitChecks(step) {
+  const found = [];
+  const visit = c => {
+    if (!c || typeof c !== 'object') return;
+    if (typeof c['script-succeeds'] === 'string') found.push(c['script-succeeds'].trim());
+    for (const v of Object.values(c)) if (Array.isArray(v)) v.forEach(visit); else if (v && typeof v === 'object') visit(v);
+  };
+  for (const e of step?.['exit-events'] ?? []) visit(e.condition);
+  return [...new Set(found)];
+}
+
+// checkOf(all, engineName, id, at, values, exitCheck) — the step's command to re-run as a check, { at, engine, step, command, argv }, or
+// { at, why } when it is none. Given exitCheck (a loop's failing step), an agent's step whose exits ask one script-succeeds check
+// (Generate Automated Tests' automated-tests:verify-exist-and-runnable) has that check re-run: the step looped because it kept
+// failing, and its output is the failure no agent saw (control ran it, its output only logged).
+function checkOf(all, engineName, id, at, values, exitCheck = false) {
   const step = stepOf(all[engineName], id);
   if (!step) return { at, why: `${id} is no step of ${engineName ?? 'its engine'}` };
-  if (step.action?.type !== 'script') return { at, why: `${at} is no script step (its action is ${step.action?.type ?? 'none'}): there is no check to re-run` };
-  const command = String(step.action.command ?? '').trim(), words = command.split(/\s+/);
+  const checks = exitCheck && step.action?.type !== 'script' ? exitChecks(step) : [];
+  if (step.action?.type !== 'script' && checks.length !== 1) return { at, why: `${at} is no script step (its action is ${step.action?.type ?? 'none'})${checks.length > 1 ? ' and its exits ask more than one check' : ''}: there is no check to re-run` };
+  const command = String(checks[0] ?? step.action.command ?? '').trim(), words = command.split(/\s+/);
   const other = [...command.matchAll(/\{([\w-]+)\}/g)].map(m => m[1]).find(p => !FILLED.includes(p));
   if (other) return { at, why: `${at}'s command needs {${other}}, a value of the run it ran in` };
   if (words[0] !== './agent.sh' || !words[1]) return { at, why: `${at}'s command is not run through ./agent.sh` };
@@ -131,7 +152,7 @@ export function recheckBlock({ project, ticket, variation = {}, engine: name, en
     if (loop) {
       const at = levels.map(l => l.id).join('/');
       const failing = loop['failing-step'];
-      const check = failing ? checkOf(all, last.engine, failing.split('/').at(-1), failing, values) : { at: null, why: 'no step sent it back to an earlier one' };
+      const check = failing ? checkOf(all, last.engine, failing.split('/').at(-1), failing, values, true) : { at: null, why: 'no step sent it back to an earlier one' };
       return { at, loop, check };
     }
   }

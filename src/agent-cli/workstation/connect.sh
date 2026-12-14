@@ -172,7 +172,11 @@ if ! out="$(workstation_open "$project" "$id" "$settings" "${ports[@]}" 2>&1)"; 
   while IFS=$'\t' read -r pid port start; do
     [[ -n "$pid" ]] || continue
     pids+=("$pid")
-    echo "$command: $project's $noun $id: ended a stale SSH session holding its forwarded port $port: pid $pid, started $start" >&2
+    if [[ "$port" == - ]]; then
+      echo "$command: $project's $noun $id: ended an SSH session of its user without a terminal, which freed none of its forwarded ports: pid $pid, started $start" >&2
+    else
+      echo "$command: $project's $noun $id: ended a stale SSH session holding its forwarded port $port: pid $pid, started $start" >&2
+    fi
   done <<< "$ended"
   [[ -z "$why" ]] || echo "$command: $project's $noun $id: clearing a stale SSH session: $why" >&2
   if [[ $code -ne 0 ]]; then tried="clearing a stale SSH session failed (${why:-no reason given})"

@@ -50,7 +50,7 @@ source "$root/src/agent-cli/json-file.bash"   # update_json, replace_file
 projects_dir="${PROJECTS_DIR:-$root/data/projects}"
 harness_file="${HARNESS_FILE:-$root/data/harness.json}"
 local_file="${HARNESS_LOCAL_FILE:-$(dirname "$harness_file")/harness.local.json}"
-credentials_file="$HOME/.harness/vm-credentials.json"
+credentials_file="${HARNESS_HOME:-$HOME/.harness}/vm-credentials.json"
 
 usage() { echo "usage: install-project <bundle> --project-root <folder> [--lima-home <folder>] [--force]" >&2; exit 1; }
 fail() { echo "install-project: $*; nothing changed" >&2; exit 1; }
